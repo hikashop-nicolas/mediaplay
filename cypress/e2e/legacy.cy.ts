@@ -55,6 +55,14 @@ describe("AVI and WMV playback", () => {
     m((e) => expect(e.currentTime).to.be.within(2.2, 3.6));
   });
 
+  it("plays music over one still picture", () => {
+    open("still.vob");
+    loaded();
+    m((e) => { expect(painted(e)).to.be.greaterThan(100); return e.play(); });
+    cy.wait(1200);
+    m((e) => expect(e.currentTime).to.be.greaterThan(0.5));
+  });
+
   it("goes on when the clock restarts", () => {
     open("restart.vob");
     loaded();

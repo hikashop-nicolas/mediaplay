@@ -10,6 +10,7 @@ const FRAMES_AHEAD = 12;
 const FRAMES_MAX = 48; // a badly interleaved file may need this many pictures to reach its sound
 const SOUND_AHEAD = 2.5; // seconds
 const SOUND_MAX = 8;
+const SOUND_LIMIT = 30; // even when no picture comes: a DVD may play an hour of music over one still
 
 let la, fmt, readPkt, frameOut;
 let video = null;
@@ -23,6 +24,7 @@ let soundEnd = 0;
 let mediaNow = 0;
 let hidden = false;
 let everSent = false;
+let everHeard = false;
 let origin = null; // some recordings do not start at zero
 // MPEG program and transport streams: no index, and a clock that may restart (DVDs do that).
 let stream = false;
@@ -255,12 +257,21 @@ async function run() {
     };
 
     let eof = false;
+    let drained = false;
     while (g === gen && !eof) {
       const pics = video ? sent - shown : Infinity;
       const sound = audio ? soundEnd - mediaNow : Infinity;
       const enough = hidden ? sound > SOUND_AHEAD && audio : pics >= FRAMES_AHEAD && sound > SOUND_AHEAD;
-      if (video && audio && sound > SOUND_MAX && !everSent && !hidden) throw new Error("no picture this can decode");
-      if (enough || (video && pics >= FRAMES_MAX) || (audio && sound > SOUND_MAX && pics >= 2)) { await pause(8); continue; }
+      if (video && audio && sound > SOUND_MAX && !everSent && !hidden) {
+        // A decoder keeps its last picture back; a still has no other. Ask for it.
+        if (video.c && !drained) {
+          drained = true;
+          await pictures([], true);
+          await la.avcodec_flush_buffers(video.c);
+        }
+        if (!everSent && sound > SOUND_LIMIT) throw new Error("no picture this can decode");
+      }
+      if (enough || (stream && audio && sound > SOUND_LIMIT) || (video && pics >= FRAMES_MAX) || (audio && sound > SOUND_MAX && pics >= 2)) { await pause(8); continue; }
       if (hidden && !audio) { await pause(100); continue; }
       const [res, packets] = await la.ff_read_frame_multi(fmt, readPkt, { limit: READ });
       eof = res !== 0 && res !== -la.EAGAIN && res !== la.EAGAIN && res !== -6;
@@ -283,6 +294,7 @@ async function run() {
           const d = f.nb_samples / f.sample_rate;
           nextSound = t + d;
           if (t + d <= goal) continue;
+          everHeard = true;
           const p = planes(f);
           soundEnd = t + d;
           postMessage({ k: "a", g, t, rate: f.sample_rate, p }, p.map((q) => q.buffer));
@@ -293,6 +305,7 @@ async function run() {
     if (g === gen) {
       if (spare && !sent) { sent++; everSent = true; postMessage({ k: "v", g, t: spare.t, f: spare.f }, [spare.f]); spare = null; }
       if (video && !everSent && !hidden) throw new Error("no picture this can decode");
+      if (!video && !everHeard) throw new Error("no sound this can decode"); // copy protection, mostly
       postMessage({ k: "eof", g, t: last ?? nextSound });
     }
     spare?.f.close();

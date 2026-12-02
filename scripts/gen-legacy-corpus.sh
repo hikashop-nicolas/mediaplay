@@ -16,6 +16,8 @@ ffmpeg -nostdin -v error -y -f lavfi -i "$V" -itsoffset 3 -f lavfi -i "$A" -t 4 
 gen mpeg1.mpg -c:v mpeg1video -b:v 300k -c:a mp2 -ar 44100 -b:a 64k -f mpeg
 gen mpeg2.vob -c:v mpeg2video -b:v 300k -g 12 -c:a ac3 -ar 48000 -b:a 96k -f vob
 gen mpeg2.mts -c:v mpeg2video -b:v 300k -g 12 -c:a mp2 -ar 44100 -b:a 64k -f mpegts
+# Music over one still picture.
+ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=160x120:rate=25:duration=0.04" -f lavfi -i "sine=440:r=48000" -t 12 -pix_fmt yuv420p -bitexact -c:v mpeg2video -b:v 300k -c:a mp2 -b:a 64k -f vob still.vob
 # The clock restarts half way, as it does between recordings on a DVD.
 cat mpeg2.vob mpeg2.vob > restart.vob
 # One film cut at sector boundaries, as a DVD cuts it.
