@@ -22,6 +22,8 @@ export interface QueueEntry {
   audio?: boolean;
   /** Where it came from, as a path or an address: what a playlist saved from this queue should say. */
   source?: string;
+  /** How many files this entry joins, when it is more than one (a DVD film's pieces). */
+  parts?: number;
   /** Why this entry cannot play yet: no file next to the playlist, or an address on the web. */
   unavailable?: "missing" | "remote";
 }

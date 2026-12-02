@@ -1,4 +1,5 @@
-// AVI and WMV (ASF): formats no browser opens, decoded by libav in a worker and drawn here.
+// AVI, WMV/WMA (ASF) and MPEG (MPG, VOB): formats no browser opens, decoded by libav in a worker
+// and drawn here.
 //
 // createLegacyMedia returns a <canvas> dressed as a media element: the same properties, methods
 // and events, so the player's controls, subtitles and queue drive it without knowing. The sound
@@ -14,10 +15,18 @@ const SCHEDULE_AHEAD_HIDDEN = 2.4;
 /** Sound timestamps this close to where the last piece ended are played on from it, gapless. */
 const JOIN = 0.08;
 
-/** Do these first bytes start an AVI or ASF file? */
+/** Do these first bytes start an AVI, ASF or MPEG program stream (or bare MPEG video)? */
 export function isLegacyHeader(b: Uint8Array): boolean {
+  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && (b[3] === 0xba || b[3] === 0xb3)) return true;
   if (ASF.every((v, i) => b[i] === v)) return true;
   return AVI.every((v, i) => b[i] === v) && String.fromCharCode(b[8] ?? 0, b[9] ?? 0, b[10] ?? 0) === "AVI";
+}
+
+/** MPEG transport stream: a sync byte every 188 bytes (192 in .m2ts). Browsers and the remuxer play
+ *  some of these, so they come here only when named .mpg, or when everything else has failed. */
+export async function isTransportStream(blob: Blob): Promise<boolean> {
+  const b = new Uint8Array(await blob.slice(0, 580).arrayBuffer());
+  return [[0, 188], [4, 192]].some(([at, step]) => [0, 1, 2].every((i) => b[at! + i * step!] === 0x47));
 }
 
 export async function isLegacyBlob(blob: Blob): Promise<boolean> {
@@ -26,7 +35,9 @@ export async function isLegacyBlob(blob: Blob): Promise<boolean> {
 
 /** Does the name or MIME type promise such a file? Cheap and synchronous; the bytes decide later. */
 export function looksLegacy(mime: string, filename = ""): boolean {
-  return /^video\/(x-msvideo|avi|msvideo|vnd\.avi|x-ms-wmv|x-ms-asf|x-ms-wm)$/i.test(mime) || (!mime.startsWith("audio/") && /\.(avi|wmv|asf)$/i.test(filename));
+  if (/^audio\/x-ms-wma$/i.test(mime)) return true;
+  if (/^video\/(x-msvideo|avi|msvideo|vnd\.avi|x-ms-wmv|x-ms-asf|x-ms-wm|mpeg|mp2p|dvd)$/i.test(mime)) return true;
+  return !mime.startsWith("audio/") && /\.(avi|wmv|asf|mpe?g|mpe|vob|m2v)$/i.test(filename);
 }
 
 /**
@@ -75,6 +86,8 @@ export interface LegacyControls {
   /** Codec names of the sound tracks; empty until `loadedmetadata`. */
   audioTracks(): string[];
   selectAudio(index: number): void;
+  /** What is being heard, for the visualiser. Null until there is sound. */
+  analyser(): AnalyserNode | null;
   destroy(): void;
 }
 
@@ -84,6 +97,7 @@ class LegacyEngine implements LegacyControls {
   private worker: Worker | null = null;
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private tap: AnalyserNode | null = null;
   private clock = new SmoothClock();
   private dead = false;
 
@@ -119,6 +133,7 @@ class LegacyEngine implements LegacyControls {
   private loop = false;
   private readyState = 0;
   private opened = false;
+  private hasVideo = true;
   private width = 0;
   private height = 0;
 
@@ -126,7 +141,7 @@ class LegacyEngine implements LegacyControls {
   private timer = 0;
   private readonly onVisibility = () => this.visibility();
 
-  constructor(private readonly blob: Blob, private readonly base: string) {
+  constructor(private readonly blob: Blob, private readonly base: string, private readonly soundOnly: boolean) {
     this.dress();
     void this.open();
   }
@@ -166,13 +181,14 @@ class LegacyEngine implements LegacyControls {
   // --- opening --------------------------------------------------------------------------
 
   private async open(): Promise<void> {
-    if (!(await isLegacyBlob(this.blob).catch(() => false)) || typeof VideoFrame === "undefined") return this.fail("not AVI or ASF");
+    const known = (await isLegacyBlob(this.blob).catch(() => false)) || (await isTransportStream(this.blob).catch(() => false));
+    if (!known || (!this.soundOnly && typeof VideoFrame === "undefined")) return this.fail("not a format this decodes");
     if (this.dead) return;
     const w = new Worker(new URL("video-worker.mjs", this.base), { type: "module" });
     this.worker = w;
     w.onerror = (e) => this.fail(e.message || "the decoder did not load");
     w.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
-    w.postMessage({ k: "open", file: this.blob });
+    w.postMessage({ k: "open", file: this.blob, soundOnly: this.soundOnly });
   }
 
   private fail(message: string): void {
@@ -191,7 +207,10 @@ class LegacyEngine implements LegacyControls {
     }
     if (m.k === "v") {
       if (m.g !== this.gen) m.f.close();
-      else this.pictures.push(m);
+      else {
+        this.pictures.push(m);
+        if (m.t > this.duration) this.setDuration(m.t); // it was an estimate
+      }
     } else if (m.k === "a") {
       if (m.g === this.gen) this.sounds.push(m);
     } else if (m.k === "eof") {
@@ -201,16 +220,25 @@ class LegacyEngine implements LegacyControls {
     } else if (m.k === "open") {
       this.opened = true;
       this.tracks = m.audios;
+      this.hasVideo = !!m.video;
       this.size(m.width, m.height);
       if (m.audios.length) {
         this.ctx = new AudioContext();
         this.gain = this.ctx.createGain();
-        this.gain.connect(this.ctx.destination);
+        this.tap = this.ctx.createAnalyser();
+        this.gain.connect(this.tap);
+        this.tap.connect(this.ctx.destination);
         this.setVolume(this.volume, this.muted);
       }
       this.readyState = 1;
       this.setDuration(m.duration > 0 ? m.duration : NaN);
       this.emit("loadedmetadata");
+      if (!this.hasVideo) {
+        this.canvas.hidden = true;
+        this.readyState = 4;
+        this.emit("loadeddata");
+        this.emit("canplay");
+      }
       document.addEventListener("visibilitychange", this.onVisibility);
       this.timer = window.setInterval(() => document.hidden && this.tick(), 250);
       const loop = () => {
@@ -346,6 +374,10 @@ class LegacyEngine implements LegacyControls {
     if (changed) this.emit("volumechange");
   }
 
+  analyser(): AnalyserNode | null {
+    return this.tap;
+  }
+
   audioTracks(): string[] {
     return this.tracks;
   }
@@ -359,7 +391,7 @@ class LegacyEngine implements LegacyControls {
   /** A hidden page keeps its sound: pictures are not decoded for nobody. */
   private visibility(): void {
     this.worker?.postMessage({ k: "hide", on: document.hidden });
-    if (!document.hidden && this.opened && !this.ended) this.restartAt(this.now());
+    if (!document.hidden && this.opened && !this.ended && this.hasVideo) this.restartAt(this.now());
   }
 
   // --- sound ------------------------------------------------------------------------------
@@ -448,13 +480,13 @@ class LegacyEngine implements LegacyControls {
     if (!this.drewFirst && this.pictures.length) {
       this.draw(this.pictures.shift()!); // the place asked for, at once, even paused
       this.shown++;
-    } else if (!this.drewFirst && (this.eof || hidden)) this.settleSeek();
+    } else if (!this.drewFirst && (this.eof || hidden || (!this.hasVideo && this.sounds.length))) this.settleSeek();
 
     const queued = this.sounds.reduce((d, s) => d + s.p[0]!.length / s.rate, 0);
     if (!this.paused && !this.anchored && this.running()) {
       // Plenty of pictures and still no sound: the file has a silent stretch here.
       const sound = !this.ctx || queued > 0.2 || this.eof || this.pictures.length >= 40;
-      const picture = hidden || this.eof || (this.drewFirst && this.pictures.length >= 2) || queued > 4;
+      const picture = hidden || !this.hasVideo || this.eof || (this.drewFirst && this.pictures.length >= 2) || queued > 4;
       if (sound && picture) {
         this.anchored = true;
         this.anchorMedia = this.pos;
@@ -467,7 +499,7 @@ class LegacyEngine implements LegacyControls {
 
     if (!this.paused && this.frozen) {
       // Refilled: let the clock go on from where it stopped.
-      if (this.eof || this.pictures.length >= 6 || queued > 4) {
+      if (this.eof || this.pictures.length >= 6 || queued > (this.hasVideo ? 4 : 0.5)) {
         this.frozen = false;
         this.clock.reset();
         void this.ctx?.resume();
@@ -485,7 +517,7 @@ class LegacyEngine implements LegacyControls {
       if (next) this.draw(next);
       const soundLeft = this.ctx ? Math.max(0, this.heardEnd - t) + queued : 0;
       if (this.eof && !this.pictures.length && !this.sounds.length && !this.nodes.size) this.finish(t);
-      else if (!hidden && !this.eof && !this.pictures.length && t - this.shownT > 0.3 && soundLeft < 0.2) {
+      else if (!hidden && !this.eof && !this.pictures.length && (!this.hasVideo || t - this.shownT > 0.3) && soundLeft < (this.hasVideo ? 0.2 : 0.05)) {
         this.hold(); // the decoder fell behind: wait for it rather than run away
         this.frozen = true;
         this.emit("waiting");
@@ -526,8 +558,8 @@ class LegacyEngine implements LegacyControls {
   }
 }
 
-/** An AVI/WMV file as a media element (a canvas with the same face), plus what it can do extra. */
-export function createLegacyMedia(blob: Blob, libavBase: string): { media: HTMLMediaElement; controls: LegacyControls } {
-  const engine = new LegacyEngine(blob, libavBase.endsWith("/") ? libavBase : `${libavBase}/`);
+/** Such a file as a media element (a canvas with the same face), plus what it can do extra. */
+export function createLegacyMedia(blob: Blob, libavBase: string, soundOnly = false): { media: HTMLMediaElement; controls: LegacyControls } {
+  const engine = new LegacyEngine(blob, libavBase.endsWith("/") ? libavBase : `${libavBase}/`, soundOnly);
   return { media: engine.canvas as unknown as HTMLMediaElement, controls: engine };
 }

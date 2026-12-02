@@ -5,7 +5,7 @@ import type { SyncedAudioHandle } from "./synced-audio";
 import { registerAlacDecoder, setAlacBase } from "./alac-decoder";
 import type { Thumbnailer } from "./thumbs";
 import { Visualizer, type VisualMode } from "./visualizer";
-import { createLegacyMedia, isLegacyBlob, looksLegacy, type LegacyControls } from "./legacy-media";
+import { createLegacyMedia, isLegacyBlob, isTransportStream, looksLegacy, type LegacyControls } from "./legacy-media";
 
 // Matroska audio CodecID -> a MIME to probe the browser with. Only the codecs a browser
 // might refuse (the Dolby / DTS family) need probing; everything else (AAC, MP3, Opus,
@@ -153,6 +153,8 @@ function ensureStyles(): void {
     .ot-media video, .ot-media-canvas { max-width:100%; max-height:100%; }
     /* AVI and WMV: pictures we decode ourselves, drawn as a video element would. */
     .ot-media-canvas { display:block; object-fit:contain; background:#000; }
+    .ot-media-canvas[hidden] { display:none; }
+    .ot-media-bar-audio { width:520px; max-width:100%; border-radius:8px; }
     .ot-media-cues { position:absolute; left:4%; right:4%; bottom:60px; z-index:1; pointer-events:none;
       text-align:center; color:#fff; font:600 clamp(15px, 2.6vw, 30px)/1.35 system-ui, sans-serif; text-shadow:0 0 4px #000, 0 1px 2px #000; }
     .ot-media-cues div { white-space:pre-line; }
@@ -348,7 +350,8 @@ class MediaPlayer implements MediaPlayerHandle {
   private srcBlob: Blob | null = null; // disk-backed source for playback/remux (no full copy in RAM)
   private eagerBytes: Uint8Array | null = null; // set only when the caller passed bytes directly
   private media: HTMLMediaElement | null = null;
-  private legacy: LegacyControls | null = null; // set while we decode an AVI/WMV ourselves
+  private remounted = false;
+  private legacy: LegacyControls | null = null; // set while we decode the file ourselves
   private applyLiveSubtitle: ((content: string, filename: string) => void) | null = null;
   // Host fonts for libass: key -> blob URL, and the hook that restarts a running render.
   private hostFonts = new Map<string, string>();
@@ -379,6 +382,7 @@ class MediaPlayer implements MediaPlayerHandle {
     this.hostFonts.clear(); // survive the teardown: the host will not hand them over again
     this.destroy();
     this.hostFonts = fonts;
+    this.remounted = true;
     this.mount(container, source, asLegacy);
     if (!this.opts.host && this.wrap) container.insertBefore(this.wrap, after);
   }
@@ -409,8 +413,8 @@ class MediaPlayer implements MediaPlayerHandle {
       const srcBlob = this.srcBlob;
       this.url = URL.createObjectURL(srcBlob);
       const isAudio = mime.startsWith("audio/");
-      const legacy = asLegacy && !isAudio
-        ? createLegacyMedia(srcBlob, this.opts.libav?.base ?? new URL("libav/", document.baseURI).toString())
+      const legacy = asLegacy
+        ? createLegacyMedia(srcBlob, this.opts.libav?.base ?? new URL("libav/", document.baseURI).toString(), isAudio)
         : null;
       this.legacy = legacy?.controls ?? null;
       const m = legacy?.media ?? (document.createElement(isAudio ? "audio" : "video") as HTMLMediaElement);
@@ -418,7 +422,7 @@ class MediaPlayer implements MediaPlayerHandle {
       if (!legacy) m.src = this.url;
       // Embedded hosts (a subtitle editor) keep the native bar unless they ask for ours:
       // they lay out around the player and drive playback themselves.
-      const ownBar = !isAudio && (!!legacy || (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own");
+      const ownBar = !!legacy || (!isAudio && (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own");
       m.controls = !ownBar;
       // Inline playback, or iOS hands the video to the system player and our bar is gone.
       if (ownBar) (m as HTMLVideoElement).playsInline = true;
@@ -522,15 +526,19 @@ class MediaPlayer implements MediaPlayerHandle {
         this.opts.onError?.(S.mediaUnsupported);
       };
       let remuxed = false;
+      const remounted = this.remounted; // one change of mind per file
       m.addEventListener("error", () => void onMediaError());
       const onMediaError = async () => {
-        const isLegacy = !isAudio && (await isLegacyBlob(srcBlob).catch(() => false));
+        const isLegacy = await isLegacyBlob(srcBlob).catch(() => false);
         if (this.media !== m) return;
         // The name said one thing and the bytes another: play it as what it is.
-        if (legacy && !isLegacy) return this.remount(container, source, false);
+        if (legacy && !isLegacy && !remounted && !(await isTransportStream(srcBlob).catch(() => false))) return this.remount(container, source, false);
         if (legacy) return fail();
-        if (isLegacy) return this.remount(container, source, true);
-        if (remuxed) return fail();
+        if (isLegacy && !remounted) return this.remount(container, source, true);
+        // Nothing else plays this transport stream (MPEG-2 television, mostly): decode it ourselves.
+        if (remuxed && !remounted && (await isTransportStream(srcBlob).catch(() => false))) return this.remount(container, source, true);
+        // Sound alone still beats a refusal.
+        if (remuxed) return m.readyState > 0 && !m.error ? undefined : fail();
         remuxed = true;
         const note = document.createElement("div");
         note.className = "ot-media-msg";
@@ -539,14 +547,19 @@ class MediaPlayer implements MediaPlayerHandle {
         tryRemux(srcBlob, isAudio).then(
           (blob) => {
             note.remove();
-            if (!blob) return fail();
+            if (!blob) return void onMediaError();
             if (this.url) URL.revokeObjectURL(this.url);
             this.url = URL.createObjectURL(blob);
+            // The conversion leaves out a picture it cannot decode (MPEG-2 television): that is not playing it.
+            if (!isAudio)
+              m.addEventListener("loadedmetadata", () => {
+                if (this.media === m && !(m as HTMLVideoElement).videoWidth) m.dispatchEvent(new Event("error"));
+              }, { once: true });
             m.src = this.url; // a second error on the remuxed source falls through to fail()
           },
           () => {
             note.remove();
-            fail();
+            void onMediaError();
           },
         );
       };
@@ -1556,8 +1569,12 @@ class MediaPlayer implements MediaPlayerHandle {
         rebuildMenu();
         wrap.appendChild(fileInput);
       }
+      if (legacy && isAudio) {
+        bar = buildBar([]);
+        bar.classList.add("ot-media-bar-audio");
+      }
       if (bar) stage.appendChild(bar);
-      if (bigPlay) stage.appendChild(bigPlay);
+      if (bigPlay && !isAudio) stage.appendChild(bigPlay);
       wrap.appendChild(stage);
       wrap.appendChild(rateBadge);
       this.opts.chrome?.({ wrap, stage, bar, media: m, isAudio });
@@ -1653,7 +1670,7 @@ class MediaPlayer implements MediaPlayerHandle {
     let elementAnalyser: AnalyserNode | null = null;
     let building = false;
     const buildGraph = async (): Promise<void> => {
-      if (elementAnalyser || building || this.decodedAudio) return;
+      if (elementAnalyser || building || this.decodedAudio || this.legacy) return;
       building = true;
       try {
         const c = new AudioCtx();
@@ -1678,7 +1695,7 @@ class MediaPlayer implements MediaPlayerHandle {
     };
     // AC-3, DTS, TrueHD and ALAC carry their sound in their own graph, which already has an
     // analyser; the element is muted there, so its own graph would show a flat line.
-    const analyser = (): AnalyserNode | null => this.decodedAudio?.analyser() ?? elementAnalyser;
+    const analyser = (): AnalyserNode | null => this.decodedAudio?.analyser() ?? this.legacy?.analyser() ?? elementAnalyser;
 
     const viz = new Visualizer(canvas, analyser, { colour: SCOPE_COLOUR });
     this.teardown.push(() => viz.destroy());
@@ -1720,7 +1737,7 @@ class MediaPlayer implements MediaPlayerHandle {
     const onGesture = () => {
       if (mode === "off") return;
       void buildGraph().then(() => {
-        if (elementAnalyser) {
+        if (elementAnalyser || this.legacy?.analyser()) {
           dropGesture();
           viz.start();
         }

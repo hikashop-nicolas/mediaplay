@@ -114,12 +114,12 @@ by design.
 element accepts (typically MP4 / M4V, WebM, Ogg, MP3, WAV, FLAC; Matroska on Chromium).
 When direct playback fails, the in-memory remux fallback covers every container
 mediabunny can demux: **MP4 / MOV, Matroska / WebM (.mkv / .mka), MPEG-TS (.mts /
-.m2ts), MP3, WAV, Ogg, FLAC, ADTS/AAC**. **AVI and WMV/ASF** are decoded by a bundled
+.m2ts), MP3, WAV, Ogg, FLAC, ADTS/AAC**. **AVI, WMV/WMA/ASF and MPEG (MPG, VOB)** are decoded by a bundled
 FFmpeg build and drawn on a canvas (see below). Anything else (RM…) shows the "not
 supported" message.
 
 **Video codecs.** Whatever the platform decodes — typically H.264/AVC, VP8, VP9, AV1,
-and HEVC where the OS licenses it. Inside AVI and WMV/ASF, decoded in software: MPEG-4
+and HEVC where the OS licenses it. Inside AVI, WMV/ASF and MPEG, decoded in software: MPEG-4
 (DivX, Xvid), MS-MPEG-4, WMV 7/8/9, VC-1, Motion JPEG, DV, H.263, MPEG-1/2, Cinepak, Indeo,
 MS Video 1, HuffYUV and raw video; H.264 goes through WebCodecs.
 
@@ -132,17 +132,22 @@ MS Video 1, HuffYUV and raw video; H.264 goes through WebCodecs.
 | **DTS, TrueHD** | Same bundled decoder, fed from the Matroska reader |
 | **ALAC (Apple Lossless)** | Native on Safari; elsewhere a 21 KB WASM build of Apple's own decoder ([`alac/NOTICE.md`](./alac/NOTICE.md)), fetched only when a file turns out to be ALAC |
 
-### AVI and WMV
+### AVI, WMV, WMA, MPG and VOB
 
 No browser opens these. `libav/video-worker.mjs` demuxes and decodes them in a worker; the
 player draws the pictures on a canvas that behaves like a media element (`currentTime`,
 `play()`, events…), with the sound as the clock. The same control bar, keyboard, queue and
 subtitles work. `getMediaElement()` then returns that canvas. Files are recognised by their
 first bytes, so a wrong extension does not matter. Serve the `libav/` directory (below); its
-decoder is 4.6 MB (1.5 MB gzipped) and is fetched only for such a file.
+decoder is 4.7 MB (1.6 MB gzipped) and is fetched only for such a file. MPEG-2 in a transport
+stream comes here too, once the browser and the remux have both failed.
 
-Not covered: timeline thumbnails, picture-in-picture, the subtitles inside the file, WMA sound
-files, and 1080p on slow devices. Reasons and measurements: [`_plans/LEGACY_FORMATS_PLAN.md`](./_plans/LEGACY_FORMATS_PLAN.md).
+The pieces of a DVD film (`VTS_01_1.VOB`, `VTS_01_2.VOB`…) given to `entriesFromFiles` together
+become one entry on one timeline; nothing is copied. A clock that restarts inside a file, as on
+most DVDs of several recordings, is mapped first (`libav/mpeg-clock.mjs`).
+
+Not covered: timeline thumbnails, picture-in-picture, the subtitles inside the file (DVD ones are
+pictures), deinterlacing, copy-protected discs, seeking in bare `.m2v`, and 1080p on slow devices. Reasons and measurements: [`_plans/LEGACY_FORMATS_PLAN.md`](./_plans/LEGACY_FORMATS_PLAN.md).
 
 ## Subtitle assets (libass)
 

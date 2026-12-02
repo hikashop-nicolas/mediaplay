@@ -1,7 +1,8 @@
-// Decodes an AVI or WMV file off the main thread and posts pictures (VideoFrame) and sound
+// Decodes an AVI, WMV/WMA or MPEG (MPG, VOB, TS) file off the main thread and posts pictures (VideoFrame) and sound
 // (PCM). A plain static file beside the decoder, so no bundler has to understand it.
 // Driven by src/legacy-media.ts. MIT, like the rest of mediaplay.
 import Lib from "./libav-6.9.8.1-video.mjs";
+import { WRAP, clockMap, findTime } from "./mpeg-clock.mjs";
 
 const NOPTS_HI = -2147483648;
 const READ = 32768; // bytes of packets per step: small, so a seek interrupts quickly
@@ -23,6 +24,11 @@ let mediaNow = 0;
 let hidden = false;
 let everSent = false;
 let origin = null; // some recordings do not start at zero
+// MPEG program and transport streams: no index, and a clock that may restart (DVDs do that).
+let stream = false;
+let source = null;
+let clocks = null; // set when the clock of a program stream restarts
+const read = async (from, to) => new Uint8Array(await source.slice(from, to).arrayBuffer());
 let sws = { key: "", ctx: 0 };
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,7 +40,26 @@ async function openStream(st) {
   return { index: st.index, c, pkt, fr, tb: st.time_base_num / st.time_base_den, name: await la.avcodec_get_name(st.codec_id) };
 }
 
-async function open(file) {
+/** A jump in a stream's clock is a restart, not a pause: carry on from where it was. */
+function continuous(s, t, last) {
+  if (!stream) return t;
+  const at = t + (s.shift ?? 0);
+  if (last === null) return at;
+  if (at < last - 1 || at > last + 10) {
+    // Pictures and sound meet the restart at slightly different moments, so each carries on from
+    // the map when there is one, which keeps them together.
+    const seg = clocks?.segments.find((g) => Math.abs(g.time - last) < 3 && g.time > 0);
+    const shift = seg ? seg.time - (seg.clock - clocks.segments[0].clock) : last + 0.04 - t;
+    s.shift = Math.abs(t + shift - last) < 3 ? shift : last + 0.04 - t;
+    return Math.max(last + 0.001, t + s.shift);
+  }
+  return at;
+}
+
+async function open(file, soundOnly) {
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  source = file;
+  stream = head[0] === 0x47 || head[4] === 0x47 || (head[0] === 0 && head[1] === 0 && head[2] === 1);
   la = await Lib.LibAV({ noworker: true, base: new URL(".", import.meta.url).href.replace(/\/+$/, "") });
   await la.mkreadaheadfile("in", file);
   const [f, streams] = await la.ff_init_demuxer_file("in");
@@ -50,7 +75,7 @@ async function open(file) {
     if (st.duration > 0 && Number.isFinite(st.duration)) duration = Math.max(duration, st.duration);
     try {
       if (isVideo) {
-        if (video) continue;
+        if (video || soundOnly) continue;
         const name = await la.avcodec_get_name(st.codec_id);
         width = await la.AVCodecParameters_width(st.codecpar);
         height = await la.AVCodecParameters_height(st.codecpar);
@@ -64,12 +89,18 @@ async function open(file) {
       postMessage({ k: "warn", m: `stream ${st.index}: ${e?.message ?? e}` });
     }
   }
-  if (!video) throw new Error("no video this can decode");
+  if (!video && (!soundOnly || !audios.length)) throw new Error("nothing this can decode");
   audio = audios[0] ?? null;
-  postMessage({ k: "open", duration, width, height, video: video.name, audios: audios.map((a) => a.name) });
+  if (head[0] === 0 && head[3] === 0xba) clocks = await clockMap(read, file.size).catch(() => null);
+  if (clocks) duration = clocks.duration;
+  postMessage({ k: "open", duration, width, height, video: video?.name ?? "", audios: audios.map((a) => a.name) });
 }
 
-const seconds = (lo, hi, tb) => (hi === NOPTS_HI || lo === undefined ? null : la.i64tof64(lo, hi) * tb);
+const seconds = (lo, hi, tb) => {
+  if (hi === NOPTS_HI || lo === undefined) return null;
+  const t = la.i64tof64(lo, hi) * tb;
+  return clocks && t >= WRAP ? t - WRAP : t; // FFmpeg takes a restart for the clock rolling over
+};
 
 // AVPixelFormat -> [VideoFrame format, full range]
 const DIRECT = { 0: ["I420", false], 12: ["I420", true], 4: ["I422", false], 13: ["I422", true], 5: ["I444", false], 14: ["I444", true] };
@@ -149,12 +180,22 @@ function isAvcKey(d) {
 
 async function seekTo(t) {
   const at = t + (origin ?? 0);
-  const [lo, hi] = la.f64toi64(Math.floor(at / video.tb));
-  let r = await la.av_seek_frame(fmt, video.index, lo, hi, la.AVSEEK_FLAG_BACKWARD);
+  const main = video ?? audio;
+  // A stream has no list of keyframes: start early enough to pass one before the target.
+  const [lo, hi] = la.f64toi64(Math.max(0, Math.floor((stream && video ? Math.max(origin ?? 0, at - 1.2) : at) / main.tb)));
+  const place = clocks ? await findTime(clocks, Math.max(0, t - 1.2), read, source.size) : null;
+  const [bl, bh] = la.f64toi64(place?.byte ?? 0);
+  let r = place
+    ? await la.av_seek_frame(fmt, main.index, bl, bh, la.AVSEEK_FLAG_BYTE)
+    : await la.av_seek_frame(fmt, main.index, lo, hi, la.AVSEEK_FLAG_BACKWARD);
   // No usable index: start over and decode up to the target.
-  if (r < 0) r = await la.av_seek_frame(fmt, video.index, 0, 0, la.AVSEEK_FLAG_BACKWARD | la.AVSEEK_FLAG_BYTE);
-  for (const s of [video, ...audios]) if (s.c) await la.avcodec_flush_buffers(s.c);
-  if (video.web) {
+  if (r < 0) r = await la.av_seek_frame(fmt, main.index, 0, 0, la.AVSEEK_FLAG_BACKWARD | la.AVSEEK_FLAG_BYTE);
+  for (const s of [video, ...audios]) {
+    if (!s) continue;
+    s.shift = place?.shift ?? 0;
+    if (s.c) await la.avcodec_flush_buffers(s.c);
+  }
+  if (video?.web) {
     video.times = [];
     if (video.vd && video.vd.state !== "closed") video.vd.close();
     video.vd = null;
@@ -197,7 +238,7 @@ async function run() {
       if (video.web) return webPictures(packets, fin, post);
       for (const ptr of await la.ff_decode_multi(video.c, video.pkt, video.fr, packets, { fin, ignoreErrors: true, copyoutFrame: "ptr" })) {
         let t = seconds(await la.AVFrame_best_effort_timestamp(ptr), await la.AVFrame_best_effort_timestamphi(ptr), video.tb);
-        if (t !== null) t -= origin ?? 0;
+        if (t !== null) t = continuous(video, t - (origin ?? 0), last);
         if (t !== null && last !== null && t <= last) t = null; // repeated or backward time: count on
         if (t === null) {
           if (last === null && held.length < 8) held.push(ptr);
@@ -215,28 +256,29 @@ async function run() {
 
     let eof = false;
     while (g === gen && !eof) {
-      const pics = sent - shown;
+      const pics = video ? sent - shown : Infinity;
       const sound = audio ? soundEnd - mediaNow : Infinity;
       const enough = hidden ? sound > SOUND_AHEAD && audio : pics >= FRAMES_AHEAD && sound > SOUND_AHEAD;
-      if (audio && sound > SOUND_MAX && !everSent && !hidden) throw new Error("no picture this can decode");
-      if (enough || pics >= FRAMES_MAX || (audio && sound > SOUND_MAX && pics >= 2)) { await pause(8); continue; }
+      if (video && audio && sound > SOUND_MAX && !everSent && !hidden) throw new Error("no picture this can decode");
+      if (enough || (video && pics >= FRAMES_MAX) || (audio && sound > SOUND_MAX && pics >= 2)) { await pause(8); continue; }
       if (hidden && !audio) { await pause(100); continue; }
       const [res, packets] = await la.ff_read_frame_multi(fmt, readPkt, { limit: READ });
       eof = res !== 0 && res !== -la.EAGAIN && res !== la.EAGAIN && res !== -6;
       if (origin === null) {
-        const p = (packets[video.index] ?? [])[0];
+        const main = video ?? audio;
+        const p = (packets[main.index] ?? [])[0];
         if (p) {
-          const t = seconds(p.pts, p.ptshi, video.tb) ?? seconds(p.dts, p.dtshi, video.tb) ?? 0;
-          origin = t > 1 ? t : 0;
+          const t = seconds(p.pts, p.ptshi, main.tb) ?? seconds(p.dts, p.dtshi, main.tb) ?? 0;
+          origin = stream || t > 1 ? t : 0;
         }
       }
-      await pictures(packets[video.index] ?? [], eof);
+      if (video) await pictures(packets[video.index] ?? [], eof);
       if (g !== gen) break;
       if (audio) {
         for (const f of await la.ff_decode_multi(audio.c, audio.pkt, audio.fr, packets[audio.index] ?? [], { fin: eof, ignoreErrors: true })) {
           if (!f.nb_samples || !f.sample_rate) continue;
           let t = seconds(f.pts, f.ptshi, audio.tb);
-          if (t !== null) t -= origin ?? 0;
+          if (t !== null) t = continuous(audio, t - (origin ?? 0), nextSound);
           t ??= nextSound ?? goal;
           const d = f.nb_samples / f.sample_rate;
           nextSound = t + d;
@@ -250,8 +292,8 @@ async function run() {
     }
     if (g === gen) {
       if (spare && !sent) { sent++; everSent = true; postMessage({ k: "v", g, t: spare.t, f: spare.f }, [spare.f]); spare = null; }
-      if (!everSent && !hidden) throw new Error("no picture this can decode");
-      postMessage({ k: "eof", g, t: last });
+      if (video && !everSent && !hidden) throw new Error("no picture this can decode");
+      postMessage({ k: "eof", g, t: last ?? nextSound });
     }
     spare?.f.close();
     for (const p of held) await la.av_frame_free_js(p);
@@ -291,7 +333,7 @@ async function webPictures(packets, fin, post) {
 onmessage = async ({ data: m }) => {
   if (m.k === "open") {
     try {
-      await open(m.file);
+      await open(m.file, m.soundOnly);
     } catch (e) {
       return postMessage({ k: "err", m: String(e?.message ?? e) });
     }

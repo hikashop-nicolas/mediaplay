@@ -1,7 +1,7 @@
 # Legacy media formats: transcode-to-play (plan)
 
 Status: **AVI and WMV/ASF built 2026-12-02** (src/legacy-media.ts, libav/video-worker.mjs).
-MPEG-PS and FLV remain. What was built differs from the plan below: the pictures are **drawn on a
+MPEG-PS (MPG, VOB), MPEG-2 in TS and WMA followed the same day; FLV and DVD ISO remain. What was built differs from the plan below: the pictures are **drawn on a
 canvas instead of re-encoded to H.264**. Measured in Chrome on an i9-9980HK, drawing runs at
 7.8x (Xvid 720p) to 23x (WMV7 360p) against 4.4x to 10x with the re-encode, starts in under
 40 ms, and keeps the original quality. On a moto g85: 5x at 720p, 9x to 14x below. The

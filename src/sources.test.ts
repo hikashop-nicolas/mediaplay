@@ -136,3 +136,14 @@ describe("saving a queue as a playlist", () => {
     expect(playlistFromEntries(entries).map((e) => e.path)).toEqual(["C:\\Music\\a.mp3", "https://example.test/r.mp3", "loose.mp3"]);
   });
 });
+
+describe("DVD pieces", () => {
+  const f = (p: string) => Object.assign(new File([p], p.split("/").pop()!), { webkitRelativePath: p });
+  it("joins a film's pieces, in order, and leaves the menus out", async () => {
+    const got = entriesFromFiles(["D/VIDEO_TS/VTS_01_2.VOB", "D/VIDEO_TS/VIDEO_TS.VOB", "D/VIDEO_TS/VTS_01_0.VOB", "D/VIDEO_TS/VTS_01_1.VOB", "D/VIDEO_TS/VTS_02_1.VOB"].map(f));
+    expect(got.map((e) => [e.title, e.parts])).toEqual([["VTS_01_1.VOB", 2], ["VTS_02_1.VOB", undefined]]);
+    const src = await got[0]!.load();
+    expect(await src.blob!.text()).toBe("D/VIDEO_TS/VTS_01_1.VOBD/VIDEO_TS/VTS_01_2.VOB");
+  });
+  it("keeps a menu that is all there is", () => expect(entriesFromFiles([f("VTS_01_0.VOB")]).length).toBe(1));
+});

@@ -5,7 +5,7 @@
 import type { QueueEntry } from "./playlist-player";
 import { isRemote, naturalCompare, splitPath, type PlaylistEntry } from "./playlist";
 
-const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv", "asf"];
+const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv", "asf", "mpg", "mpeg", "mpe", "vob", "m2v"];
 const AUDIO_EXT = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba", "mka", "wma"];
 const MEDIA_NAME = new RegExp(`\\.(${[...VIDEO_EXT, ...AUDIO_EXT].join("|")})$`, "i");
 const AUDIO_NAME = new RegExp(`\\.(${AUDIO_EXT.join("|")})$`, "i");
@@ -17,6 +17,11 @@ const EXT_MIME: Record<string, string> = {
   avi: "video/x-msvideo",
   wmv: "video/x-ms-wmv",
   asf: "video/x-ms-asf",
+  mpg: "video/mpeg",
+  mpeg: "video/mpeg",
+  mpe: "video/mpeg",
+  vob: "video/mpeg",
+  m2v: "video/mpeg",
   wma: "audio/x-ms-wma",
   flac: "audio/flac",
   opus: "audio/ogg",
@@ -77,9 +82,46 @@ export function sortMedia<T extends FileSource>(files: Iterable<T>): T[] {
   return [...files].filter((f) => isMediaName(f.name)).sort((a, b) => naturalCompare(relativePath(a), relativePath(b)));
 }
 
-/** The queue entries for those files, in that order. */
+/** VTS_01_2.VOB: title set 1, piece 2. Piece 0 is the menu. */
+const DVD_PIECE = /^(.*?)VTS_(\d\d)_(\d)\.VOB$/i;
+
+/**
+ * The queue entries for those files, in that order. A DVD film is one stream cut into pieces of
+ * 1 GB, so its pieces become one entry that plays straight through; the disc's menus are left out.
+ */
 export function entriesFromFiles(files: Iterable<FileSource>): QueueEntry[] {
-  return sortMedia(files).map(entryFromFile);
+  const sorted = sortMedia(files);
+  const sets = new Map<string, FileSource[]>();
+  for (const f of sorted) {
+    const [, dir = "", set, piece] = DVD_PIECE.exec(relativePath(f)) ?? [];
+    if (set && piece !== "0") sets.set(`${dir}${set}`.toLowerCase(), [...(sets.get(`${dir}${set}`.toLowerCase()) ?? []), f]);
+  }
+  const out: QueueEntry[] = [];
+  for (const f of sorted) {
+    const path = relativePath(f);
+    const [, dir = "", set] = DVD_PIECE.exec(path) ?? [];
+    const pieces = set ? sets.get(`${dir}${set}`.toLowerCase()) : undefined;
+    if (set && pieces) {
+      if (pieces[0] === f) out.push(joinedEntry(pieces));
+      continue; // a later piece, or the menu of a set that has a film
+    }
+    const menu = /^(.*?)VIDEO_TS\.VOB$/i.exec(path);
+    if (menu && [...sets.keys()].some((k) => k.startsWith(menu[1]!.toLowerCase()))) continue;
+    out.push(entryFromFile(f));
+  }
+  return out;
+}
+
+/** Several files played as the one stream they were cut from. Nothing is copied: a Blob of Files
+ *  reads each one from where it is. */
+function joinedEntry(pieces: FileSource[]): QueueEntry {
+  const first = entryFromFile(pieces[0]!);
+  if (pieces.length === 1) return first;
+  return {
+    ...first,
+    parts: pieces.length,
+    load: async () => ({ blob: new Blob(await Promise.all(pieces.map(blobOf)), { type: "video/mpeg" }), mime: "video/mpeg", filename: pieces[0]!.name }),
+  };
 }
 
 /**

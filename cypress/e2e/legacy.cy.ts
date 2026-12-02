@@ -19,7 +19,7 @@ const painted = (e: Media) => {
 };
 
 describe("AVI and WMV playback", () => {
-  for (const file of ["xvid-mp3.avi", "wmv2-wma.wmv", "mjpeg-pcm.avi", "silent.avi", "late-audio.avi"]) {
+  for (const file of ["xvid-mp3.avi", "wmv2-wma.wmv", "mjpeg-pcm.avi", "silent.avi", "late-audio.avi", "mpeg1.mpg", "mpeg2.vob", "mpeg2.mts"]) {
     it(`plays ${file}`, () => {
       open(file);
       loaded();
@@ -31,9 +31,37 @@ describe("AVI and WMV playback", () => {
       m((e) => e.play());
       cy.wait(1200);
       m((e) => expect(e.currentTime).to.be.within(0.6, 2.5));
-      cy.get(".ot-media-clock").should("contain", "/ 0:04");
+      cy.get(".ot-media-clock").invoke("text").should("match", /\/ 0:0[34]/);
     });
   }
+
+  it("plays a WMA, with our bar and the visualiser", () => {
+    open("tone.wma");
+    cy.get("#player canvas.ot-media-canvas", { timeout: 20000 }).should((e) => expect((e[0] as Media).readyState).to.be.gte(2));
+    m((e) => e.play());
+    cy.wait(1000);
+    m((e) => { expect(e.currentTime).to.be.within(0.4, 2); expect(e.duration).to.be.closeTo(4, 0.3); });
+    cy.get(".ot-media-bar").should("be.visible");
+    m((e) => { e.currentTime = 3.5; return e.play(); });
+    media().should((e) => expect((e[0] as Media).ended).to.equal(true));
+  });
+
+  it("plays a film cut in pieces as one", () => {
+    cy.visit("/");
+    cy.get("#file").selectFile([DIR + "VTS_01_2.VOB", DIR + "VTS_01_1.VOB"], { force: true });
+    loaded();
+    m((e) => { expect(e.duration).to.be.closeTo(4, 0.3); e.currentTime = 1.6; return e.play(); });
+    cy.wait(1200);
+    m((e) => expect(e.currentTime).to.be.within(2.2, 3.6));
+  });
+
+  it("goes on when the clock restarts", () => {
+    open("restart.vob");
+    loaded();
+    m((e) => { expect(e.duration).to.be.within(7, 9); e.currentTime = 3.5; return e.play(); });
+    cy.wait(1800);
+    m((e) => { expect(e.currentTime).to.be.within(4.5, 6); expect(e.ended).to.equal(false); });
+  });
 
   it("pauses, skips while paused, and changes speed", () => {
     open("xvid-mp3.avi");

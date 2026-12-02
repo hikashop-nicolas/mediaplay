@@ -21,6 +21,9 @@ const EXT_MIME: Record<string, string> = {
   mka: "audio/x-matroska",
   avi: "video/x-msvideo",
   wmv: "video/x-ms-wmv",
+  mpg: "video/mpeg",
+  mpeg: "video/mpeg",
+  vob: "video/mpeg",
   wma: "audio/x-ms-wma",
   flac: "audio/flac",
   opus: "audio/ogg",
@@ -58,7 +61,7 @@ async function open(files: File[]): Promise<void> {
     return;
   }
   const entries = entriesFromFiles(files);
-  if (entries.length > 1) show(() => createMediaPlayer(playerEl, entries, { onError: (msg) => console.warn(msg) }));
+  if (entries.length > 1 || entries[0]?.parts) show(() => createMediaPlayer(playerEl, entries, { onError: (msg) => console.warn(msg) }));
   else if (files[0]) await openOne(entries.length ? files.find((f) => f.name === entries[0]!.title)! : files[0]);
 }
 
