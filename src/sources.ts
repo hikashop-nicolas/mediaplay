@@ -5,7 +5,7 @@
 import type { QueueEntry } from "./playlist-player";
 import { isRemote, naturalCompare, splitPath, type PlaylistEntry } from "./playlist";
 
-const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv"];
+const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv", "asf"];
 const AUDIO_EXT = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba", "mka", "wma"];
 const MEDIA_NAME = new RegExp(`\\.(${[...VIDEO_EXT, ...AUDIO_EXT].join("|")})$`, "i");
 const AUDIO_NAME = new RegExp(`\\.(${AUDIO_EXT.join("|")})$`, "i");
@@ -16,6 +16,7 @@ const EXT_MIME: Record<string, string> = {
   mka: "audio/x-matroska",
   avi: "video/x-msvideo",
   wmv: "video/x-ms-wmv",
+  asf: "video/x-ms-asf",
   wma: "audio/x-ms-wma",
   flac: "audio/flac",
   opus: "audio/ogg",

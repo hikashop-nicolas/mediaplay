@@ -1,4 +1,4 @@
-// Copies the vendored libav.js AC-3/E-AC-3 decoder (libav/) into demo/libav/ so the
+// Copies the vendored libav.js decoders (libav/: AC-3 and friends, AVI/WMV) into demo/libav/ so the
 // demo can load the decoder worker + wasm from a same-origin URL. Generated
 // (gitignored); run via the dev/build:demo scripts or manually.
 //

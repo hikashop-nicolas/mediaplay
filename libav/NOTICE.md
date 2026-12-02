@@ -35,3 +35,21 @@ docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:5.0.0 \
   bash -lc 'apt-get update && apt-get install -y pkg-config && make -j"$(nproc)" build-audio'
 # then copy dist/libav-6.9.8.1-audio.mjs, .wasm.mjs, .wasm.wasm here
 ```
+
+# libav.js — AVI / WMV video decoder (LGPL-2.1)
+
+`libav-6.9.8.1-video.mjs`, `.wasm.mjs` and `.wasm.wasm` are a second build of the same libav.js and
+FFmpeg, under the same license terms as above: the AVI, ASF and DV demuxers, the old video and
+sound decoders listed below, and swscale. No GPL or nonfree component is enabled.
+`video-worker.mjs` is mediaplay's own code (MIT).
+
+Same checkout and compiler as above; `-O3 -msimd128` because picture decoding has to keep up:
+
+```
+cd configs
+node mkconfig.js video '["avformat","avcodec","swscale","demuxer-avi","demuxer-asf","demuxer-dv","decoder-mpeg4","decoder-msmpeg4v1","decoder-msmpeg4v2","decoder-msmpeg4v3","decoder-wmv1","decoder-wmv2","decoder-wmv3","decoder-vc1","decoder-mjpeg","decoder-h263","decoder-mpeg1video","decoder-mpeg2video","decoder-cinepak","decoder-msvideo1","decoder-msrle","decoder-indeo3","decoder-indeo4","decoder-indeo5","decoder-huffyuv","decoder-dvvideo","decoder-rawvideo","parser-mpeg4video","parser-vc1","parser-h263","parser-mpegvideo","parser-mjpeg","parser-h264","parser-dvaudio","decoder-mp3","decoder-mp2","parser-mpegaudio","decoder-wmav1","decoder-wmav2","decoder-wmapro","decoder-wmavoice","decoder-ac3","decoder-eac3","parser-ac3","decoder-dca","parser-dca","decoder-aac","parser-aac","decoder-vorbis","decoder-pcm_u8","decoder-pcm_s16le","decoder-pcm_s24le","decoder-pcm_s32le","decoder-pcm_f32le","decoder-pcm_mulaw","decoder-pcm_alaw","decoder-adpcm_ms","decoder-adpcm_ima_wav","decoder-dvaudio","bsf-mpeg4_unpack_bframes"]'
+cd ..
+docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:5.0.0 \
+  bash -lc 'apt-get update && apt-get install -y pkg-config && make -j"$(nproc)" OPTFLAGS="-O3 -msimd128" dist/libav-6.9.8.1-video.mjs dist/libav-6.9.8.1-video.wasm.mjs'
+# then copy dist/libav-6.9.8.1-video.mjs, .wasm.mjs, .wasm.wasm here
+```

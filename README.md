@@ -114,11 +114,14 @@ by design.
 element accepts (typically MP4 / M4V, WebM, Ogg, MP3, WAV, FLAC; Matroska on Chromium).
 When direct playback fails, the in-memory remux fallback covers every container
 mediabunny can demux: **MP4 / MOV, Matroska / WebM (.mkv / .mka), MPEG-TS (.mts /
-.m2ts), MP3, WAV, Ogg, FLAC, ADTS/AAC**. Containers with no demuxer (AVI, WMV, RM…)
-show the "not supported" message.
+.m2ts), MP3, WAV, Ogg, FLAC, ADTS/AAC**. **AVI and WMV/ASF** are decoded by a bundled
+FFmpeg build and drawn on a canvas (see below). Anything else (RM…) shows the "not
+supported" message.
 
 **Video codecs.** Whatever the platform decodes — typically H.264/AVC, VP8, VP9, AV1,
-and HEVC where the OS licenses it. There is no software video decoding.
+and HEVC where the OS licenses it. Inside AVI and WMV/ASF, decoded in software: MPEG-4
+(DivX, Xvid), MS-MPEG-4, WMV 7/8/9, VC-1, Motion JPEG, DV, H.263, MPEG-1/2, Cinepak, Indeo,
+MS Video 1, HuffYUV and raw video; H.264 goes through WebCodecs.
 
 **Audio codecs.**
 
@@ -129,10 +132,17 @@ and HEVC where the OS licenses it. There is no software video decoding.
 | **DTS, TrueHD** | Same bundled decoder, fed from the Matroska reader |
 | **ALAC (Apple Lossless)** | Native on Safari; elsewhere a 21 KB WASM build of Apple's own decoder ([`alac/NOTICE.md`](./alac/NOTICE.md)), fetched only when a file turns out to be ALAC |
 
-Legacy SD containers/codecs (DivX/XviD AVI, MPEG-PS, WMV, FLV) are a planned
-transcode-to-play feature — see [`_plans/LEGACY_FORMATS_PLAN.md`](./_plans/LEGACY_FORMATS_PLAN.md),
-which also documents what is explicitly out of scope (Hi10P, HEVC without platform
-support, HD software decode).
+### AVI and WMV
+
+No browser opens these. `libav/video-worker.mjs` demuxes and decodes them in a worker; the
+player draws the pictures on a canvas that behaves like a media element (`currentTime`,
+`play()`, events…), with the sound as the clock. The same control bar, keyboard, queue and
+subtitles work. `getMediaElement()` then returns that canvas. Files are recognised by their
+first bytes, so a wrong extension does not matter. Serve the `libav/` directory (below); its
+decoder is 4.6 MB (1.5 MB gzipped) and is fetched only for such a file.
+
+Not covered: timeline thumbnails, picture-in-picture, the subtitles inside the file, WMA sound
+files, and 1080p on slow devices. Reasons and measurements: [`_plans/LEGACY_FORMATS_PLAN.md`](./_plans/LEGACY_FORMATS_PLAN.md).
 
 ## Subtitle assets (libass)
 

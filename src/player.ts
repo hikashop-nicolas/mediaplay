@@ -5,6 +5,7 @@ import type { SyncedAudioHandle } from "./synced-audio";
 import { registerAlacDecoder, setAlacBase } from "./alac-decoder";
 import type { Thumbnailer } from "./thumbs";
 import { Visualizer, type VisualMode } from "./visualizer";
+import { createLegacyMedia, isLegacyBlob, looksLegacy, type LegacyControls } from "./legacy-media";
 
 // Matroska audio CodecID -> a MIME to probe the browser with. Only the codecs a browser
 // might refuse (the Dolby / DTS family) need probing; everything else (AAC, MP3, Opus,
@@ -148,12 +149,17 @@ function ensureStyles(): void {
     /* Column: the bar sits under the picture, where it needs no tap to appear. In
        fullscreen it goes back to floating over the video, like every player does. */
     .ot-media-stage { position:relative; display:flex; flex-direction:column; max-width:100%; max-height:100%; }
-    .ot-media-stage video { min-height:0; }
-    .ot-media video { max-width:100%; max-height:100%; }
+    .ot-media-stage video, .ot-media-canvas { min-height:0; }
+    .ot-media video, .ot-media-canvas { max-width:100%; max-height:100%; }
+    /* AVI and WMV: pictures we decode ourselves, drawn as a video element would. */
+    .ot-media-canvas { display:block; object-fit:contain; background:#000; }
+    .ot-media-cues { position:absolute; left:4%; right:4%; bottom:60px; z-index:1; pointer-events:none;
+      text-align:center; color:#fff; font:600 clamp(15px, 2.6vw, 30px)/1.35 system-ui, sans-serif; text-shadow:0 0 4px #000, 0 1px 2px #000; }
+    .ot-media-cues div { white-space:pre-line; }
     /* F fullscreens the whole player (wrap), so the libass canvas and the overlays
        ride along; the video then fills the screen with letterboxing. */
     .ot-media:fullscreen .ot-media-stage { width:100%; height:100%; }
-    .ot-media:fullscreen video { width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; }
+    .ot-media:fullscreen video, .ot-media:fullscreen .ot-media-canvas { width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; }
     /* libass canvas parent: out of the flex flow, pinned to the video's box (octopus
        sets position:relative inline, hence the !important). */
     .ot-media-stage .libassjs-canvas-parent { position:absolute !important; top:0; left:0;
@@ -342,6 +348,7 @@ class MediaPlayer implements MediaPlayerHandle {
   private srcBlob: Blob | null = null; // disk-backed source for playback/remux (no full copy in RAM)
   private eagerBytes: Uint8Array | null = null; // set only when the caller passed bytes directly
   private media: HTMLMediaElement | null = null;
+  private legacy: LegacyControls | null = null; // set while we decode an AVI/WMV ourselves
   private applyLiveSubtitle: ((content: string, filename: string) => void) | null = null;
   // Host fonts for libass: key -> blob URL, and the hook that restarts a running render.
   private hostFonts = new Map<string, string>();
@@ -362,10 +369,21 @@ class MediaPlayer implements MediaPlayerHandle {
     this.fontUrl = opts.libass?.fontUrl ?? new URL("octopus/default.woff2", document.baseURI).toString();
     // Just a string: nothing is fetched until a track actually needs the ALAC decoder.
     setAlacBase(opts.alac?.base ?? new URL("alac/", document.baseURI).toString());
-    this.mount(container, source);
+    this.mount(container, source, looksLegacy(source.mime ?? "", source.filename));
   }
 
-  private mount(container: HTMLElement, source: MediaSource): void {
+  /** Start over, in the same place, with the other way of playing: the name of a file misled us. */
+  private remount(container: HTMLElement, source: MediaSource, asLegacy: boolean): void {
+    const after = this.wrap?.nextSibling ?? null;
+    const fonts = new Map(this.hostFonts);
+    this.hostFonts.clear(); // survive the teardown: the host will not hand them over again
+    this.destroy();
+    this.hostFonts = fonts;
+    this.mount(container, source, asLegacy);
+    if (!this.opts.host && this.wrap) container.insertBefore(this.wrap, after);
+  }
+
+  private mount(container: HTMLElement, source: MediaSource, asLegacy: boolean): void {
     ensureStyles();
     const S = this.S;
     this.eagerBytes = source.bytes ?? null;
@@ -391,12 +409,16 @@ class MediaPlayer implements MediaPlayerHandle {
       const srcBlob = this.srcBlob;
       this.url = URL.createObjectURL(srcBlob);
       const isAudio = mime.startsWith("audio/");
-      const m = document.createElement(isAudio ? "audio" : "video") as HTMLMediaElement;
+      const legacy = asLegacy && !isAudio
+        ? createLegacyMedia(srcBlob, this.opts.libav?.base ?? new URL("libav/", document.baseURI).toString())
+        : null;
+      this.legacy = legacy?.controls ?? null;
+      const m = legacy?.media ?? (document.createElement(isAudio ? "audio" : "video") as HTMLMediaElement);
       this.media = m;
-      m.src = this.url;
+      if (!legacy) m.src = this.url;
       // Embedded hosts (a subtitle editor) keep the native bar unless they ask for ours:
       // they lay out around the player and drive playback themselves.
-      const ownBar = !isAudio && (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own";
+      const ownBar = !isAudio && (!!legacy || (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own");
       m.controls = !ownBar;
       // Inline playback, or iOS hands the video to the system player and our bar is gone.
       if (ownBar) (m as HTMLVideoElement).playsInline = true;
@@ -500,7 +522,14 @@ class MediaPlayer implements MediaPlayerHandle {
         this.opts.onError?.(S.mediaUnsupported);
       };
       let remuxed = false;
-      m.addEventListener("error", () => {
+      m.addEventListener("error", () => void onMediaError());
+      const onMediaError = async () => {
+        const isLegacy = !isAudio && (await isLegacyBlob(srcBlob).catch(() => false));
+        if (this.media !== m) return;
+        // The name said one thing and the bytes another: play it as what it is.
+        if (legacy && !isLegacy) return this.remount(container, source, false);
+        if (legacy) return fail();
+        if (isLegacy) return this.remount(container, source, true);
         if (remuxed) return fail();
         remuxed = true;
         const note = document.createElement("div");
@@ -520,7 +549,7 @@ class MediaPlayer implements MediaPlayerHandle {
             fail();
           },
         );
-      });
+      };
       // Document-level, CAPTURE phase, so the shortcuts work no matter where focus sits
       // (the open dialog returns focus to the toolbar, drag-drop leaves it on the body)
       // AND win over the video's native controls: after clicking the timeline, focus is
@@ -816,7 +845,7 @@ class MediaPlayer implements MediaPlayerHandle {
         const stamp = document.createElement("span");
         preview.append(shot, stamp);
         timeline.appendChild(preview);
-        const wantThumbs = this.opts.thumbnails ?? !this.opts.embedded;
+        const wantThumbs = !legacy && (this.opts.thumbnails ?? !this.opts.embedded);
         let thumbs: Thumbnailer | null = null;
         let thumbsAsked = false;
         let hoverAt = -1;
@@ -1225,6 +1254,7 @@ class MediaPlayer implements MediaPlayerHandle {
           }
         });
 
+        let cueHost: HTMLVideoElement | null = null;
         const attachTrackEl = (entry: SubEntry): HTMLTrackElement => {
           const track = document.createElement("track");
           track.kind = "subtitles";
@@ -1233,7 +1263,11 @@ class MediaPlayer implements MediaPlayerHandle {
           const url = URL.createObjectURL(new Blob([entry.vtt], { type: "text/vtt" }));
           this.subUrls.push(url);
           track.src = url;
-          m.appendChild(track);
+          // A canvas shows no text tracks: a spare video element parses the cues, we draw them.
+          if (legacy) {
+            cueHost ??= this.mountCues(stage, m);
+            cueHost.appendChild(track);
+          } else m.appendChild(track);
           return track;
         };
         const setSub = (i: number) => {
@@ -1321,6 +1355,12 @@ class MediaPlayer implements MediaPlayerHandle {
         const switchAudio = async (i: number) => {
           closePops();
           if (i === activeAudio) return;
+          if (this.legacy) {
+            this.legacy.selectAudio(i);
+            activeAudio = i;
+            rebuildMenu();
+            return;
+          }
           // Decoded-audio mode: every track is browser-undecodable, so restart the libav
           // decoder on the newly chosen track rather than remuxing.
           if (this.decodedAudio) {
@@ -1427,7 +1467,12 @@ class MediaPlayer implements MediaPlayerHandle {
             else showToast(S.mediaAudioUnsupported);
           }
         };
-        window.setTimeout(async () => {
+        if (legacy)
+          m.addEventListener("loadedmetadata", () => {
+            audioTracks = legacy.controls.audioTracks().map((codec, i) => ({ number: i, codec, language: "", label: "" }));
+            rebuildMenu();
+          });
+        else window.setTimeout(async () => {
           if (!this.wrap) return;
           try {
             const blob = this.eagerBytes ? null : srcBlob;
@@ -1527,6 +1572,34 @@ class MediaPlayer implements MediaPlayerHandle {
     if (!reused) container.appendChild(wrap);
     this.wrap = wrap;
     wrap.focus();
+  }
+
+  /** Draws the showing text track over our own picture. Returns the element that parses the cues. */
+  private mountCues(stage: HTMLElement, m: HTMLMediaElement): HTMLVideoElement {
+    const host = document.createElement("video");
+    const box = document.createElement("div");
+    box.className = "ot-media-cues";
+    stage.insertBefore(box, m.nextSibling);
+    let shown = "";
+    const paint = () => {
+      const t = m.currentTime;
+      const cues: VTTCue[] = [];
+      for (const track of host.textTracks)
+        if (track.mode === "showing" && track.cues) for (const c of track.cues) if (c.startTime <= t && t < c.endTime) cues.push(c as VTTCue);
+      const key = cues.map((c) => `${c.startTime} ${c.text}`).join("\n");
+      if (key === shown) return;
+      shown = key;
+      box.replaceChildren(
+        ...cues.map((c) => {
+          const line = document.createElement("div");
+          line.appendChild(c.getCueAsHTML());
+          return line;
+        }),
+      );
+    };
+    const timer = window.setInterval(paint, 50);
+    this.teardown.push(() => window.clearInterval(timer));
+    return host;
   }
 
   /** A stream by address: the browser's bar and nothing that needs the bytes. */
@@ -1789,6 +1862,8 @@ importScripts(${JSON.stringify(worker)});`;
     this.hostFonts.clear();
     if (this.fallbackWorkerUrl) URL.revokeObjectURL(this.fallbackWorkerUrl);
     this.fallbackWorkerUrl = null;
+    this.legacy?.destroy();
+    this.legacy = null;
     this.media = null;
     for (const fn of this.teardown) fn();
     this.teardown = [];
