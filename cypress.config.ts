@@ -11,5 +11,12 @@ export default defineConfig({
     video: false,
     screenshotOnRunFailure: false,
     defaultCommandTimeout: 15000,
+    setupNodeEvents(on) {
+      // Sound still decodes and plays, only not out of the speakers of whoever is working here.
+      on("before:browser:launch", (browser, options) => {
+        if (browser.family === "chromium") options.args.push("--mute-audio");
+        return options;
+      });
+    },
   },
 });
