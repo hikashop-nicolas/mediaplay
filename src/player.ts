@@ -189,7 +189,7 @@ function ensureStyles(): void {
       background:none; color:inherit; font:inherit; cursor:pointer; }
     .ot-media-toast button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
     /* One more button than a phone has room for: the timeline moves to a row of its own. */
-    .ot-media-bar-full { flex-wrap:wrap; row-gap:2px; }
+    .ot-media-bar-full { flex-wrap:wrap; row-gap:2px; min-width:min(320px, 90vw); }
     @container (max-width: 420px) { .ot-media-bar-full .ot-media-timeline { order:-1; flex:1 0 100%; } }
     .ot-media-tick { position:absolute; top:5px; width:2px; height:6px; margin-left:-1px; background:#16161c; pointer-events:none; }
     .ot-media-bar-audio { width:520px; max-width:100%; border-radius:8px; }
