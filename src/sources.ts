@@ -6,8 +6,9 @@ import type { QueueEntry } from "./playlist-player";
 import { isRemote, naturalCompare, splitPath, type PlaylistEntry } from "./playlist";
 
 const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv", "asf", "mpg", "mpeg", "mpe", "vob", "m2v"];
-const AUDIO_EXT = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba", "mka", "wma"];
+const AUDIO_EXT = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "flac", "weba", "mka", "wma"];
 const MEDIA_NAME = new RegExp(`\\.(${[...VIDEO_EXT, ...AUDIO_EXT].join("|")})$`, "i");
+const SIDECAR = /\.(lrc|srt|vtt|ass|ssa)$/i;
 const AUDIO_NAME = new RegExp(`\\.(${AUDIO_EXT.join("|")})$`, "i");
 
 /** A MIME type for containers the browser does not name itself. */
@@ -26,6 +27,7 @@ const EXT_MIME: Record<string, string> = {
   flac: "audio/flac",
   opus: "audio/ogg",
   m4a: "audio/mp4",
+  m4b: "audio/mp4",
   m4v: "video/mp4",
   mts: "video/mp2t",
   m2ts: "video/mp2t",
@@ -63,14 +65,25 @@ function relativePath(file: FileSource): string {
 }
 
 /** The entry for one file: lazy, and honest about whether it is sound. */
-export function entryFromFile(file: FileSource): QueueEntry {
+export function entryFromFile(file: FileSource, sidecars: readonly FileSource[] = []): QueueEntry {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   return {
     title: file.name,
     source: relativePath(file),
     audio: isAudioName(file.name),
-    load: async () => ({ blob: await blobOf(file), mime: file.type || EXT_MIME[ext] || "", filename: file.name }),
+    load: async () => ({ blob: await blobOf(file), mime: file.type || EXT_MIME[ext] || "", filename: file.name, ...(sidecars.length ? { sidecars: sidecars.map((f) => ({ name: f.name, load: () => blobOf(f) })) } : {}) }),
   };
+}
+
+/** Subtitles and lyrics named after a media file: film.srt, film.en.srt or song.lrc beside it. */
+export function sidecarsOf(file: FileSource, among: Iterable<FileSource>): FileSource[] {
+  const stem = relativePath(file).replace(/\.[^.]+$/, "").toLowerCase();
+  return [...among]
+    .filter((f) => {
+      const path = relativePath(f).toLowerCase();
+      return SIDECAR.test(path) && path.startsWith(stem) && /^(\.[\w-]{1,20})?\.\w+$/.test(path.slice(stem.length));
+    })
+    .sort((a, b) => a.name.length - b.name.length || naturalCompare(a.name, b.name));
 }
 
 /**
@@ -90,7 +103,9 @@ const DVD_PIECE = /^(.*?)VTS_(\d\d)_(\d)\.VOB$/i;
  * 1 GB, so its pieces become one entry that plays straight through; the disc's menus are left out.
  */
 export function entriesFromFiles(files: Iterable<FileSource>): QueueEntry[] {
-  const sorted = sortMedia(files);
+  const everything = [...files];
+  const sorted = sortMedia(everything);
+  const sides = everything.filter((f) => SIDECAR.test(f.name));
   const sets = new Map<string, FileSource[]>();
   for (const f of sorted) {
     const [, dir = "", set, piece] = DVD_PIECE.exec(relativePath(f)) ?? [];
@@ -107,7 +122,7 @@ export function entriesFromFiles(files: Iterable<FileSource>): QueueEntry[] {
     }
     const menu = /^(.*?)VIDEO_TS\.VOB$/i.exec(path);
     if (menu && [...sets.keys()].some((k) => k.startsWith(menu[1]!.toLowerCase()))) continue;
-    out.push(entryFromFile(f));
+    out.push(entryFromFile(f, sides.length ? sidecarsOf(f, sides) : []));
   }
   return out;
 }

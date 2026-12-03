@@ -10,6 +10,7 @@
 // The subtitle helpers are re-exported so they can be used headlessly (no player).
 export {
   type MediaSource,
+  type SidecarFile,
   type MediaPlayerOptions,
   type MediaPlayerHandle,
   type PlayerChrome,
@@ -43,5 +44,7 @@ export {
   type MkvSubtitleTrack,
   type MkvAudioTrack,
 } from "./mkv";
-export { type FileSource, playlistFromEntries, sortMedia, entriesFromFiles, entriesFromPlaylist, entryFromFile, fileFinder, isMediaName, isAudioName } from "./sources";
+export { type FileSource, playlistFromEntries, sortMedia, entriesFromFiles, entriesFromPlaylist, entryFromFile, sidecarsOf, fileFinder, isMediaName, isAudioName } from "./sources";
+export { readChapters, type Chapter } from "./chapters";
+export { parseLrc, lrcToVtt, type LyricLine } from "./lrc";
 export { readDropped } from "./dropped";

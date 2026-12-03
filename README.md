@@ -56,8 +56,18 @@ handle.destroy();
   (Shift_JIS, EUC-KR, GB18030, Windows-1252) auto-detected.
 - **Audio-track switching** for files with multiple embedded audio tracks (by in-memory
   stream-copy remux, or by restarting the decoder in decoded-audio mode).
-- **Its own control bar** (video): play/pause, a timeline with the buffered ranges, clock,
-  volume, the tracks menu (subtitles, audio, speed) and fullscreen. Hovering the timeline
+- **Comes back to where you stopped** in a long file (video from 5 minutes, sound from 15),
+  with a button to start over. Kept in this browser, under a fingerprint instead of the name.
+- **Chapters** of Matroska, MP4 / M4B, MP3 and Ogg / FLAC files: marks on the timeline, a list,
+  and `PageUp` / `PageDown`.
+- **Lyrics.** An `.lrc` file beside the song (or loaded from the menu), or the lyrics in its tags,
+  follow the music line by line; over a video they show as subtitles. Subtitle files named after
+  a media file are picked up the same way when a folder or a selection is opened.
+- **Subtitle timing**: `G` / `H`, or the subtitles menu, show them earlier or later. Remembered per file.
+- **Deinterlacing**, automatic where interlaced pictures are detected (DVD, TV, camcorders), in a
+  WebGL shader; the speed menu can force it on or off.
+- **Its own control bar**: play/pause, a timeline with the buffered ranges, clock,
+  volume, chapters, the tracks menu (subtitles, audio, speed) and fullscreen. Hovering the timeline
   shows the frame under the pointer, decoded from the source bytes, so it also works for
   files the browser cannot play natively. `controls: "native"` keeps the browser's bar,
   `thumbnails: false` drops the hover previews.

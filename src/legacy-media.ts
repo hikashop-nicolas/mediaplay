@@ -5,6 +5,7 @@
 // and events, so the player's controls, subtitles and queue drive it without knowing. The sound
 // is the clock and each picture is drawn when the clock reaches it.
 
+import { Deinterlacer, DeinterlaceChoice } from "./deinterlace";
 import { TimeStretcher } from "./time-stretch";
 
 const AVI = [0x52, 0x49, 0x46, 0x46]; // RIFF
@@ -86,6 +87,10 @@ export interface LegacyControls {
   /** Codec names of the sound tracks; empty until `loadedmetadata`. */
   audioTracks(): string[];
   selectAudio(index: number): void;
+  /** Whether pictures are deinterlaced, and the person's say in it. */
+  readonly deinterlace: DeinterlaceChoice;
+  /** Draw the current picture again, after that choice changed. */
+  repaint(): void;
   /** What is being heard, for the visualiser. Null until there is sound. */
   analyser(): AnalyserNode | null;
   destroy(): void;
@@ -98,6 +103,8 @@ class LegacyEngine implements LegacyControls {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private tap: AnalyserNode | null = null;
+  readonly deinterlace = new DeinterlaceChoice();
+  private weaver: Deinterlacer | null | undefined; // undefined: not tried yet
   private clock = new SmoothClock();
   private dead = false;
 
@@ -382,6 +389,10 @@ class LegacyEngine implements LegacyControls {
     return this.tracks;
   }
 
+  repaint(): void {
+    if (this.opened && this.paused) this.seek(this.now());
+  }
+
   selectAudio(index: number): void {
     const t = this.now();
     this.worker?.postMessage({ k: "audio", i: index });
@@ -455,7 +466,13 @@ class LegacyEngine implements LegacyControls {
 
   private draw(p: Picture): void {
     this.size(p.f.displayWidth, p.f.displayHeight);
-    this.g2?.drawImage(p.f, 0, 0, this.canvas.width, this.canvas.height);
+    const { displayWidth: w, displayHeight: h } = p.f;
+    let picture: CanvasImageSource = p.f;
+    if (this.deinterlace.wanted(p.f, w, h, performance.now())) {
+      this.weaver ??= this.weaver === undefined ? Deinterlacer.create() : null;
+      if (this.weaver?.draw(p.f, w, h)) picture = this.weaver.canvas;
+    }
+    this.g2?.drawImage(picture, 0, 0, this.canvas.width, this.canvas.height);
     p.f.close();
     this.shownT = p.t;
     this.drewFirst = true;
@@ -554,6 +571,7 @@ class LegacyEngine implements LegacyControls {
     this.stopSound();
     for (const p of this.pictures) p.f.close();
     this.pictures = [];
+    this.weaver?.destroy();
     void this.ctx?.close().catch(() => undefined);
   }
 }

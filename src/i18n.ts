@@ -41,11 +41,23 @@ export type MediaStrings = {
   skipped: string;
   close: string;
   chooseFolder: string;
+  loadLyrics: string;
+  lyrics: string;
+  chapters: string;
+  resumedAt: string;
+  startOver: string;
+  subtitleDelay: string;
+  subtitlesEarlier: string;
+  subtitlesLater: string;
+  deinterlace: string;
+  automatic: string;
+  on: string;
+  off: string;
 };
 
 const en: MediaStrings = {
-  mediaKeys: "Space: play/pause · F: fullscreen · M: mute · S/D: speed · C: subtitles · ← →: seek · ↑ ↓: volume",
-  mediaKeysAudio: "Space: play/pause · M: mute · S/D: speed · ← →: seek · ↑ ↓: volume",
+  mediaKeys: "Space: play/pause · F: fullscreen · M: mute · S/D: speed · C: subtitles · ← →: seek · ↑ ↓: volume · G/H: delay · PageUp/PageDown: chapters",
+  mediaKeysAudio: "Space: play/pause · M: mute · S/D: speed · ← →: seek · ↑ ↓: volume · G/H: delay · PageUp/PageDown: chapters",
   mediaUnsupported: "This media format is not supported by your browser.",
   mediaAudioUnsupported: "The video is playing without sound: its audio track uses a codec your browser can't decode (e.g. Dolby AC-3/E-AC-3 or DTS).",
   mediaEmpty: "Nothing to play.",
@@ -77,11 +89,23 @@ const en: MediaStrings = {
   skipped: "Could not play, skipping",
   close: "Close",
   chooseFolder: "Choose the folder with the files…",
+  loadLyrics: "Load a lyrics file…",
+  lyrics: "Lyrics",
+  chapters: "Chapters",
+  resumedAt: "Resumed at {time}",
+  startOver: "Start over",
+  subtitleDelay: "Delay",
+  subtitlesEarlier: "Show earlier",
+  subtitlesLater: "Show later",
+  deinterlace: "Deinterlacing",
+  automatic: "Automatic",
+  on: "On",
+  off: "Off",
 };
 
 const fr: MediaStrings = {
-  mediaKeys: "Espace : lecture/pause · F : plein écran · M : muet · S/D : vitesse · C : sous-titres · ← → : avancer/reculer · ↑ ↓ : volume",
-  mediaKeysAudio: "Espace : lecture/pause · M : muet · S/D : vitesse · ← → : avancer/reculer · ↑ ↓ : volume",
+  mediaKeys: "Espace : lecture/pause · F : plein écran · M : muet · S/D : vitesse · C : sous-titres · ← → : avancer/reculer · ↑ ↓ : volume · G/H : décalage · PageUp/PageDown : chapitres",
+  mediaKeysAudio: "Espace : lecture/pause · M : muet · S/D : vitesse · ← → : avancer/reculer · ↑ ↓ : volume · G/H : décalage · PageUp/PageDown : chapitres",
   mediaUnsupported: "Ce format multimédia n'est pas pris en charge par votre navigateur.",
   mediaAudioUnsupported: "La vidéo est lue sans le son : sa piste audio utilise un codec que votre navigateur ne sait pas décoder (par ex. Dolby AC-3/E-AC-3 ou DTS).",
   mediaEmpty: "Rien à lire.",
@@ -113,11 +137,23 @@ const fr: MediaStrings = {
   skipped: "Lecture impossible, passage au suivant",
   close: "Fermer",
   chooseFolder: "Choisir le dossier des fichiers…",
+  loadLyrics: "Charger un fichier de paroles…",
+  lyrics: "Paroles",
+  chapters: "Chapitres",
+  resumedAt: "Reprise à {time}",
+  startOver: "Revenir au début",
+  subtitleDelay: "Décalage",
+  subtitlesEarlier: "Afficher plus tôt",
+  subtitlesLater: "Afficher plus tard",
+  deinterlace: "Désentrelacement",
+  automatic: "Automatique",
+  on: "Activé",
+  off: "Désactivé",
 };
 
 const ja: MediaStrings = {
-  mediaKeys: "スペース：再生/一時停止 · F：全画面 · M：ミュート · S/D：速度 · C：字幕 · ← →：シーク · ↑ ↓：音量",
-  mediaKeysAudio: "スペース：再生/一時停止 · M：ミュート · S/D：速度 · ← →：シーク · ↑ ↓：音量",
+  mediaKeys: "スペース：再生/一時停止 · F：全画面 · M：ミュート · S/D：速度 · C：字幕 · ← →：シーク · ↑ ↓：音量 · G/H：表示のずれ · PageUp/PageDown：チャプター",
+  mediaKeysAudio: "スペース：再生/一時停止 · M：ミュート · S/D：速度 · ← →：シーク · ↑ ↓：音量 · G/H：表示のずれ · PageUp/PageDown：チャプター",
   mediaUnsupported: "このメディア形式はお使いのブラウザーでは再生できません。",
   mediaAudioUnsupported: "音声なしで再生しています。音声トラックがお使いのブラウザーで復号できないコーデック（Dolby AC-3/E-AC-3 や DTS など）を使用しています。",
   mediaEmpty: "再生できる内容がありません。",
@@ -149,11 +185,23 @@ const ja: MediaStrings = {
   skipped: "再生できないためスキップします",
   close: "閉じる",
   chooseFolder: "ファイルのあるフォルダを選ぶ…",
+  loadLyrics: "歌詞ファイルを読み込む…",
+  lyrics: "歌詞",
+  chapters: "チャプター",
+  resumedAt: "{time} から再開しました",
+  startOver: "最初から再生",
+  subtitleDelay: "表示のずれ",
+  subtitlesEarlier: "早く表示",
+  subtitlesLater: "遅く表示",
+  deinterlace: "インターレース解除",
+  automatic: "自動",
+  on: "オン",
+  off: "オフ",
 };
 
 const es: MediaStrings = {
-  mediaKeys: "Espacio: reproducir/pausar · F: pantalla completa · M: silenciar · S/D: velocidad · C: subtítulos · ← →: avanzar/retroceder · ↑ ↓: volumen",
-  mediaKeysAudio: "Espacio: reproducir/pausar · M: silenciar · S/D: velocidad · ← →: avanzar/retroceder · ↑ ↓: volumen",
+  mediaKeys: "Espacio: reproducir/pausar · F: pantalla completa · M: silenciar · S/D: velocidad · C: subtítulos · ← →: avanzar/retroceder · ↑ ↓: volumen · G/H: retardo · PageUp/PageDown: capítulos",
+  mediaKeysAudio: "Espacio: reproducir/pausar · M: silenciar · S/D: velocidad · ← →: avanzar/retroceder · ↑ ↓: volumen · G/H: retardo · PageUp/PageDown: capítulos",
   mediaUnsupported: "Su navegador no admite este formato multimedia.",
   mediaAudioUnsupported: "El vídeo se reproduce sin sonido: su pista de audio usa un códec que su navegador no sabe descodificar (por ejemplo Dolby AC-3/E-AC-3 o DTS).",
   mediaEmpty: "No hay nada que reproducir.",
@@ -185,11 +233,23 @@ const es: MediaStrings = {
   skipped: "No se pudo reproducir, se salta",
   close: "Cerrar",
   chooseFolder: "Elegir la carpeta con los archivos…",
+  loadLyrics: "Cargar un archivo de letra…",
+  lyrics: "Letra",
+  chapters: "Capítulos",
+  resumedAt: "Reanudado en {time}",
+  startOver: "Empezar de nuevo",
+  subtitleDelay: "Retardo",
+  subtitlesEarlier: "Mostrar antes",
+  subtitlesLater: "Mostrar después",
+  deinterlace: "Desentrelazado",
+  automatic: "Automático",
+  on: "Activado",
+  off: "Desactivado",
 };
 
 const de: MediaStrings = {
-  mediaKeys: "Leertaste: Wiedergabe/Pause · F: Vollbild · M: stumm · S/D: Geschwindigkeit · C: Untertitel · ← →: spulen · ↑ ↓: Lautstärke",
-  mediaKeysAudio: "Leertaste: Wiedergabe/Pause · M: stumm · S/D: Geschwindigkeit · ← →: spulen · ↑ ↓: Lautstärke",
+  mediaKeys: "Leertaste: Wiedergabe/Pause · F: Vollbild · M: stumm · S/D: Geschwindigkeit · C: Untertitel · ← →: spulen · ↑ ↓: Lautstärke · G/H: Verzögerung · PageUp/PageDown: Kapitel",
+  mediaKeysAudio: "Leertaste: Wiedergabe/Pause · M: stumm · S/D: Geschwindigkeit · ← →: spulen · ↑ ↓: Lautstärke · G/H: Verzögerung · PageUp/PageDown: Kapitel",
   mediaUnsupported: "Dieses Medienformat unterstützt Ihr Browser nicht.",
   mediaAudioUnsupported: "Das Video läuft ohne Ton: Seine Tonspur verwendet einen Codec, den Ihr Browser nicht dekodieren kann (etwa Dolby AC-3/E-AC-3 oder DTS).",
   mediaEmpty: "Nichts abzuspielen.",
@@ -221,11 +281,23 @@ const de: MediaStrings = {
   skipped: "Nicht abspielbar, wird übersprungen",
   close: "Schließen",
   chooseFolder: "Ordner mit den Dateien wählen…",
+  loadLyrics: "Liedtextdatei laden…",
+  lyrics: "Liedtext",
+  chapters: "Kapitel",
+  resumedAt: "Fortgesetzt bei {time}",
+  startOver: "Von vorn",
+  subtitleDelay: "Verzögerung",
+  subtitlesEarlier: "Früher anzeigen",
+  subtitlesLater: "Später anzeigen",
+  deinterlace: "Deinterlacing",
+  automatic: "Automatisch",
+  on: "Ein",
+  off: "Aus",
 };
 
 const pt: MediaStrings = {
-  mediaKeys: "Espaço: reproduzir/pausar · F: ecrã inteiro · M: silenciar · S/D: velocidade · C: legendas · ← →: avançar/recuar · ↑ ↓: volume",
-  mediaKeysAudio: "Espaço: reproduzir/pausar · M: silenciar · S/D: velocidade · ← →: avançar/recuar · ↑ ↓: volume",
+  mediaKeys: "Espaço: reproduzir/pausar · F: ecrã inteiro · M: silenciar · S/D: velocidade · C: legendas · ← →: avançar/recuar · ↑ ↓: volume · G/H: atraso · PageUp/PageDown: capítulos",
+  mediaKeysAudio: "Espaço: reproduzir/pausar · M: silenciar · S/D: velocidade · ← →: avançar/recuar · ↑ ↓: volume · G/H: atraso · PageUp/PageDown: capítulos",
   mediaUnsupported: "O seu navegador não suporta este formato multimédia.",
   mediaAudioUnsupported: "O vídeo está a ser reproduzido sem som: a faixa de áudio usa um codec que o seu navegador não sabe descodificar (por exemplo Dolby AC-3/E-AC-3 ou DTS).",
   mediaEmpty: "Não há nada para reproduzir.",
@@ -257,11 +329,23 @@ const pt: MediaStrings = {
   skipped: "Não foi possível reproduzir, a saltar",
   close: "Fechar",
   chooseFolder: "Escolher a pasta com os ficheiros…",
+  loadLyrics: "Carregar um ficheiro de letra…",
+  lyrics: "Letra",
+  chapters: "Capítulos",
+  resumedAt: "Retomado em {time}",
+  startOver: "Começar do início",
+  subtitleDelay: "Atraso",
+  subtitlesEarlier: "Mostrar mais cedo",
+  subtitlesLater: "Mostrar mais tarde",
+  deinterlace: "Desentrelaçamento",
+  automatic: "Automático",
+  on: "Ativado",
+  off: "Desativado",
 };
 
 const ru: MediaStrings = {
-  mediaKeys: "Пробел: воспроизведение/пауза · F: во весь экран · M: без звука · S/D: скорость · C: субтитры · ← →: перемотка · ↑ ↓: громкость",
-  mediaKeysAudio: "Пробел: воспроизведение/пауза · M: без звука · S/D: скорость · ← →: перемотка · ↑ ↓: громкость",
+  mediaKeys: "Пробел: воспроизведение/пауза · F: во весь экран · M: без звука · S/D: скорость · C: субтитры · ← →: перемотка · ↑ ↓: громкость · G/H: задержка · PageUp/PageDown: главы",
+  mediaKeysAudio: "Пробел: воспроизведение/пауза · M: без звука · S/D: скорость · ← →: перемотка · ↑ ↓: громкость · G/H: задержка · PageUp/PageDown: главы",
   mediaUnsupported: "Ваш браузер не поддерживает этот медиаформат.",
   mediaAudioUnsupported: "Видео идёт без звука: его звуковая дорожка использует кодек, который ваш браузер не может декодировать (например, Dolby AC-3/E-AC-3 или DTS).",
   mediaEmpty: "Нечего воспроизводить.",
@@ -293,11 +377,23 @@ const ru: MediaStrings = {
   skipped: "Не удалось воспроизвести, пропуск",
   close: "Закрыть",
   chooseFolder: "Выбрать папку с файлами…",
+  loadLyrics: "Загрузить файл с текстом песни…",
+  lyrics: "Текст песни",
+  chapters: "Главы",
+  resumedAt: "Продолжено с {time}",
+  startOver: "Начать сначала",
+  subtitleDelay: "Задержка",
+  subtitlesEarlier: "Показывать раньше",
+  subtitlesLater: "Показывать позже",
+  deinterlace: "Деинтерлейсинг",
+  automatic: "Автоматически",
+  on: "Вкл.",
+  off: "Выкл.",
 };
 
 const zh: MediaStrings = {
-  mediaKeys: "空格：播放/暂停 · F：全屏 · M：静音 · S/D：速度 · C：字幕 · ← →：快进/快退 · ↑ ↓：音量",
-  mediaKeysAudio: "空格：播放/暂停 · M：静音 · S/D：速度 · ← →：快进/快退 · ↑ ↓：音量",
+  mediaKeys: "空格：播放/暂停 · F：全屏 · M：静音 · S/D：速度 · C：字幕 · ← →：快进/快退 · ↑ ↓：音量 · G/H：延迟 · PageUp/PageDown：章节",
+  mediaKeysAudio: "空格：播放/暂停 · M：静音 · S/D：速度 · ← →：快进/快退 · ↑ ↓：音量 · G/H：延迟 · PageUp/PageDown：章节",
   mediaUnsupported: "您的浏览器不支持此媒体格式。",
   mediaAudioUnsupported: "视频正在无声播放：其音轨使用了您的浏览器无法解码的编解码器（例如 Dolby AC-3/E-AC-3 或 DTS）。",
   mediaEmpty: "没有可播放的内容。",
@@ -329,11 +425,23 @@ const zh: MediaStrings = {
   skipped: "无法播放，已跳过",
   close: "关闭",
   chooseFolder: "选择文件所在文件夹…",
+  loadLyrics: "加载歌词文件…",
+  lyrics: "歌词",
+  chapters: "章节",
+  resumedAt: "已从 {time} 继续播放",
+  startOver: "从头播放",
+  subtitleDelay: "延迟",
+  subtitlesEarlier: "提前显示",
+  subtitlesLater: "延后显示",
+  deinterlace: "去隔行",
+  automatic: "自动",
+  on: "开",
+  off: "关",
 };
 
 const it: MediaStrings = {
-  mediaKeys: "Spazio: riproduci/pausa · F: schermo intero · M: muto · S/D: velocità · C: sottotitoli · ← →: avanti/indietro · ↑ ↓: volume",
-  mediaKeysAudio: "Spazio: riproduci/pausa · M: muto · S/D: velocità · ← →: avanti/indietro · ↑ ↓: volume",
+  mediaKeys: "Spazio: riproduci/pausa · F: schermo intero · M: muto · S/D: velocità · C: sottotitoli · ← →: avanti/indietro · ↑ ↓: volume · G/H: ritardo · PageUp/PageDown: capitoli",
+  mediaKeysAudio: "Spazio: riproduci/pausa · M: muto · S/D: velocità · ← →: avanti/indietro · ↑ ↓: volume · G/H: ritardo · PageUp/PageDown: capitoli",
   mediaUnsupported: "Questo formato multimediale non è supportato dal browser.",
   mediaAudioUnsupported: "Il video viene riprodotto senza audio: la traccia audio usa un codec che il browser non è in grado di decodificare (ad es. Dolby AC-3/E-AC-3 o DTS).",
   mediaEmpty: "Niente da riprodurre.",
@@ -369,11 +477,23 @@ const it: MediaStrings = {
   skipped: "Impossibile riprodurre, passaggio al successivo",
   close: "Chiudi",
   chooseFolder: "Scegli la cartella con i file…",
+  loadLyrics: "Carica un file di testo…",
+  lyrics: "Testo",
+  chapters: "Capitoli",
+  resumedAt: "Ripreso da {time}",
+  startOver: "Ricomincia",
+  subtitleDelay: "Ritardo",
+  subtitlesEarlier: "Mostra prima",
+  subtitlesLater: "Mostra dopo",
+  deinterlace: "Deinterlacciamento",
+  automatic: "Automatico",
+  on: "Attivo",
+  off: "Disattivo",
 };
 
 const pl: MediaStrings = {
-  mediaKeys: "Spacja: odtwarzaj/pauza · F: pełny ekran · M: wycisz · S/D: prędkość · C: napisy · ← →: przewijanie · ↑ ↓: głośność",
-  mediaKeysAudio: "Spacja: odtwarzaj/pauza · M: wycisz · S/D: prędkość · ← →: przewijanie · ↑ ↓: głośność",
+  mediaKeys: "Spacja: odtwarzaj/pauza · F: pełny ekran · M: wycisz · S/D: prędkość · C: napisy · ← →: przewijanie · ↑ ↓: głośność · G/H: opóźnienie · PageUp/PageDown: rozdziały",
+  mediaKeysAudio: "Spacja: odtwarzaj/pauza · M: wycisz · S/D: prędkość · ← →: przewijanie · ↑ ↓: głośność · G/H: opóźnienie · PageUp/PageDown: rozdziały",
   mediaUnsupported: "Ten format multimediów nie jest obsługiwany przez przeglądarkę.",
   mediaAudioUnsupported: "Wideo jest odtwarzane bez dźwięku: ścieżka dźwiękowa używa kodeka, którego przeglądarka nie potrafi zdekodować (np. Dolby AC-3/E-AC-3 lub DTS).",
   mediaEmpty: "Brak multimediów do odtworzenia.",
@@ -409,11 +529,23 @@ const pl: MediaStrings = {
   skipped: "Nie można odtworzyć, pomijanie",
   close: "Zamknij",
   chooseFolder: "Wybierz folder z plikami…",
+  loadLyrics: "Wczytaj plik z tekstem utworu…",
+  lyrics: "Tekst utworu",
+  chapters: "Rozdziały",
+  resumedAt: "Wznowiono od {time}",
+  startOver: "Od początku",
+  subtitleDelay: "Opóźnienie",
+  subtitlesEarlier: "Pokaż wcześniej",
+  subtitlesLater: "Pokaż później",
+  deinterlace: "Usuwanie przeplotu",
+  automatic: "Automatycznie",
+  on: "Wł.",
+  off: "Wył.",
 };
 
 const ko: MediaStrings = {
-  mediaKeys: "Space: 재생/일시정지 · F: 전체 화면 · M: 음소거 · S/D: 재생 속도 · C: 자막 · ← →: 탐색 · ↑ ↓: 볼륨",
-  mediaKeysAudio: "Space: 재생/일시정지 · M: 음소거 · S/D: 재생 속도 · ← →: 탐색 · ↑ ↓: 볼륨",
+  mediaKeys: "Space: 재생/일시정지 · F: 전체 화면 · M: 음소거 · S/D: 재생 속도 · C: 자막 · ← →: 탐색 · ↑ ↓: 볼륨 · G/H: 지연 · PageUp/PageDown: 챕터",
+  mediaKeysAudio: "Space: 재생/일시정지 · M: 음소거 · S/D: 재생 속도 · ← →: 탐색 · ↑ ↓: 볼륨 · G/H: 지연 · PageUp/PageDown: 챕터",
   mediaUnsupported: "브라우저에서 이 미디어 형식을 지원하지 않습니다.",
   mediaAudioUnsupported: "동영상이 소리 없이 재생됩니다. 오디오 트랙이 브라우저에서 디코딩할 수 없는 코덱(예: Dolby AC-3/E-AC-3 또는 DTS)을 사용합니다.",
   mediaEmpty: "재생할 항목이 없습니다.",
@@ -449,11 +581,23 @@ const ko: MediaStrings = {
   skipped: "재생할 수 없어 건너뜁니다",
   close: "닫기",
   chooseFolder: "파일이 있는 폴더 선택…",
+  loadLyrics: "가사 파일 불러오기…",
+  lyrics: "가사",
+  chapters: "챕터",
+  resumedAt: "{time}부터 이어서 재생",
+  startOver: "처음부터 재생",
+  subtitleDelay: "지연",
+  subtitlesEarlier: "더 빨리 표시",
+  subtitlesLater: "더 늦게 표시",
+  deinterlace: "디인터레이스",
+  automatic: "자동",
+  on: "켜기",
+  off: "끄기",
 };
 
 const tr: MediaStrings = {
-  mediaKeys: "Boşluk: oynat/duraklat · F: tam ekran · M: sessiz · S/D: hız · C: altyazılar · ← →: ileri/geri sar · ↑ ↓: ses düzeyi",
-  mediaKeysAudio: "Boşluk: oynat/duraklat · M: sessiz · S/D: hız · ← →: ileri/geri sar · ↑ ↓: ses düzeyi",
+  mediaKeys: "Boşluk: oynat/duraklat · F: tam ekran · M: sessiz · S/D: hız · C: altyazılar · ← →: ileri/geri sar · ↑ ↓: ses düzeyi · G/H: gecikme · PageUp/PageDown: bölümler",
+  mediaKeysAudio: "Boşluk: oynat/duraklat · M: sessiz · S/D: hız · ← →: ileri/geri sar · ↑ ↓: ses düzeyi · G/H: gecikme · PageUp/PageDown: bölümler",
   mediaUnsupported: "Bu medya biçimi tarayıcınız tarafından desteklenmiyor.",
   mediaAudioUnsupported: "Video sessiz oynatılıyor: ses parçası, tarayıcınızın çözemediği bir codec kullanıyor (ör. Dolby AC-3/E-AC-3 veya DTS).",
   mediaEmpty: "Oynatılacak bir şey yok.",
@@ -489,6 +633,18 @@ const tr: MediaStrings = {
   skipped: "Oynatılamadı, atlanıyor",
   close: "Kapat",
   chooseFolder: "Dosyaların bulunduğu klasörü seçin…",
+  loadLyrics: "Şarkı sözü dosyası yükle…",
+  lyrics: "Şarkı sözleri",
+  chapters: "Bölümler",
+  resumedAt: "{time} konumundan devam edildi",
+  startOver: "Baştan başlat",
+  subtitleDelay: "Gecikme",
+  subtitlesEarlier: "Daha erken göster",
+  subtitlesLater: "Daha geç göster",
+  deinterlace: "Geçmeli tarama giderme",
+  automatic: "Otomatik",
+  on: "Açık",
+  off: "Kapalı",
 };
 
 const LOCALES: Record<string, MediaStrings> = { en, fr, ja, es, de, pt, ru, zh, it, pl, ko, tr };

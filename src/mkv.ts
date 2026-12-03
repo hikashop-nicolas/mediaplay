@@ -4,6 +4,8 @@
 // rebuild each track as a standalone WebVTT file to attach via <track>. Bitmap
 // subtitles (VobSub, PGS) have no text to extract and are skipped.
 
+import { lrcToVtt } from "./lrc";
+
 export interface MkvSubtitleTrack {
   label: string;
   language: string;
@@ -81,7 +83,7 @@ const ID_BLOCK_DURATION = 0x9b;
 // Segment-level children: an unknown-size Cluster ends when one of these appears.
 const SEGMENT_CHILDREN = new Set([ID_INFO, ID_TRACKS, ID_CLUSTER, 0x114d9b74, 0x1c53bb6b, 0x1043a770, 0x1941a469, 0x1254c367]);
 
-interface Cue {
+export interface Cue {
   start: number; // ms
   end: number;
   text: string;
@@ -183,7 +185,7 @@ function webvttText(payload: string): string {
   return (lines.length >= 3 ? lines.slice(2) : lines.slice(lines.length > 1 ? 1 : 0)).join("\n").trim();
 }
 
-function fmtTime(ms: number): string {
+export function fmtTime(ms: number): string {
   const h = Math.floor(ms / 3600000);
   const m = Math.floor((ms % 3600000) / 60000);
   const s = Math.floor((ms % 60000) / 1000);
@@ -192,7 +194,7 @@ function fmtTime(ms: number): string {
   return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}.${p(f, 3)}`;
 }
 
-function buildVtt(cues: Cue[]): string {
+export function buildVtt(cues: Cue[]): string {
   const parts = ["WEBVTT"];
   for (const c of cues) {
     const text = c.text.replace(/-->/g, "→");
@@ -278,6 +280,7 @@ export function subtitleFileToVtt(name: string, bytes: Uint8Array): string {
   const lower = name.toLowerCase();
   if (lower.endsWith(".vtt")) return text.replace(/^﻿/, "");
   if (lower.endsWith(".ass") || lower.endsWith(".ssa")) return assFileToVtt(text);
+  if (lower.endsWith(".lrc")) return lrcToVtt(text);
   return srtToVtt(text);
 }
 
@@ -621,6 +624,61 @@ export async function readMkvHeader(blob: Blob): Promise<MkvInfo | null> {
     /* malformed header: return what parsed */
   }
   return w.result();
+}
+
+const ID_CHAPTERS = 0x1043a770;
+
+/** The chapters of a Matroska file (first edition, hidden ones left out). Empty when it has none. */
+export async function readMkvChapters(blob: Blob): Promise<{ start: number; title: string }[]> {
+  const out: { start: number; title: string }[] = [];
+  const seg = await segmentStart(blob);
+  if (!seg) return out;
+  try {
+    let at = -1;
+    let pos = seg.start;
+    while (pos < seg.end) {
+      const h = await headerAt(blob, pos);
+      if (!h || h.id === ID_CLUSTER || h.size == null) break;
+      if (h.id === ID_CHAPTERS) at = pos;
+      else if (h.id === ID_SEEK_HEAD) {
+        const r = new Reader(await readAt(blob, h.body, h.body + h.size));
+        at = seekTarget(r, r.length, ID_CHAPTERS, seg.start) ?? at;
+      }
+      pos = h.body + h.size;
+    }
+    const h = at >= 0 ? await headerAt(blob, at) : null;
+    if (!h || h.id !== ID_CHAPTERS || h.size == null) return out;
+    const r = new Reader(await readAt(blob, h.body, h.body + h.size));
+    let editions = 0;
+    const walk = (end: number, visit: (id: number, bodyEnd: number, size: number) => void): void => {
+      while (r.pos < end) {
+        const id = r.readId();
+        const size = r.readSize();
+        if (size == null) return;
+        const bodyEnd = Math.min(end, r.pos + size);
+        visit(id, bodyEnd, size);
+        r.pos = bodyEnd;
+      }
+    };
+    walk(r.length, (id, edition) => {
+      if (id !== 0x45b9 || editions++) return;
+      walk(edition, (aid, atom) => {
+        if (aid !== 0xb6) return;
+        let start = -1;
+        let hidden = false;
+        let title = "";
+        walk(atom, (cid, bodyEnd, size) => {
+          if (cid === 0x91) start = r.uint(size) / 1e9;
+          else if (cid === 0x98) hidden = r.uint(size) === 1;
+          else if (cid === 0x80) walk(bodyEnd, (did, _end, n) => { if (did === 0x85 && !title) title = utf8.decode(r.bytes(n)); });
+        });
+        if (start >= 0 && !hidden) out.push({ start, title });
+      });
+    });
+  } catch {
+    /* malformed: keep what parsed */
+  }
+  return out;
 }
 
 /** Position of the element `target` named in a SeekHead body, as a file offset. */

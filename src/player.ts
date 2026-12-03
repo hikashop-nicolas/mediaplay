@@ -5,6 +5,10 @@ import type { SyncedAudioHandle } from "./synced-audio";
 import { registerAlacDecoder, setAlacBase } from "./alac-decoder";
 import type { Thumbnailer } from "./thumbs";
 import { Visualizer, type VisualMode } from "./visualizer";
+import { chapterAt, commentChapters, readChapters, type Chapter } from "./chapters";
+import { Deinterlacer, DeinterlaceChoice, mayBeInterlaced, type DeinterlaceMode } from "./deinterlace";
+import { linesFromVtt, lrcToVtt, lyricAt, parseLrc, type LyricLine } from "./lrc";
+import { fingerprint, placeToKeep, recallFile, rememberFile } from "./resume";
 import { createLegacyMedia, isLegacyBlob, isTransportStream, looksLegacy, type LegacyControls } from "./legacy-media";
 
 // Matroska audio CodecID -> a MIME to probe the browser with. Only the codecs a browser
@@ -50,6 +54,13 @@ export interface MediaSource {
   mime?: string;
   /** File name (currently informational; reserved for future export naming). */
   filename?: string;
+  /** Subtitle or lyrics files that belong to it (same name, beside it); the first one shows. */
+  sidecars?: readonly SidecarFile[];
+}
+
+export interface SidecarFile {
+  name: string;
+  load: () => Promise<Blob>;
 }
 
 /** How much libass output to keep rendered ahead of the picture, in MiB. */
@@ -93,8 +104,8 @@ export interface MediaPlayerOptions {
   /** Embedded mode (host drives the player, e.g. a subtitle editor): suppress the
    * document-level keyboard shortcuts and the CC/tracks button so the host owns both. */
   embedded?: boolean;
-  /** Video control bar: ours (default) or the browser's. Ours looks the same everywhere and
-   * owns its timeline. Audio, and embedded mode, default to the native bar. */
+  /** Control bar: ours (default) or the browser's. Ours looks the same everywhere and
+   * owns its timeline. Embedded mode defaults to the native bar. */
   controls?: "own" | "native";
   /** Hover previews on our timeline (video, our bar only). Default: on, off when embedded,
    * where the host has its own timeline. */
@@ -103,6 +114,10 @@ export interface MediaPlayerOptions {
    * prefers-reduced-motion; false forces it off, true forces the waveform. The user's own
    * choice in the player, including the frequency bars, is remembered over both. */
   scope?: boolean;
+  /** Come back to where a long file was left. Default: on, off when embedded. Kept in this browser. */
+  resume?: boolean;
+  /** Called each time something starts to be played (in a queue, for each entry), with its element. */
+  onMedia?: (media: HTMLMediaElement, isAudio: boolean) => void;
   /** An element to mount into and keep, instead of making one: a queue swaps what plays inside
    * it, so fullscreen survives from one track to the next. Emptied on destroy, never removed. */
   host?: HTMLElement;
@@ -154,6 +169,26 @@ function ensureStyles(): void {
     /* AVI and WMV: pictures we decode ourselves, drawn as a video element would. */
     .ot-media-canvas { display:block; object-fit:contain; background:#000; }
     .ot-media-canvas[hidden] { display:none; }
+    /* Deinterlaced pictures, over the video they come from and under its subtitles. */
+    .ot-media-deint { position:absolute; z-index:0; object-fit:contain; pointer-events:none; }
+    .ot-media-deint[hidden] { display:none; }
+    .ot-media-lyrics { box-sizing:border-box; width:520px; max-width:100%; height:min(240px, 34vh); overflow:auto; overscroll-behavior:contain;
+      margin-bottom:8px; padding:8px; background:#0b0b0f; border-radius:8px; color:#a8a8b3; font:16px/1.4 system-ui, sans-serif;
+      user-select:text; -webkit-user-select:text; }
+    .ot-media-lyrics[hidden] { display:none; }
+    .ot-media-lyrics button { display:block; width:100%; padding:5px 8px; border:0; border-radius:6px; background:none;
+      color:inherit; font:inherit; text-align:center; cursor:pointer; }
+    .ot-media-lyrics button[aria-current="true"] { color:#fff; font-weight:700; }
+    @media (hover: hover) { .ot-media-lyrics button:hover { background:rgba(255,255,255,0.1); } }
+    .ot-media-lyrics button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
+    .ot-media-lyrics p { margin:0; padding:2px 8px; min-height:1.4em; text-align:center; }
+    .ot-media-toast button { margin-left:12px; min-height:36px; padding:0 12px; border:1px solid rgba(255,255,255,0.4); border-radius:8px;
+      background:none; color:inherit; font:inherit; cursor:pointer; }
+    .ot-media-toast button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+    /* One more button than a phone has room for: the timeline moves to a row of its own. */
+    .ot-media-bar-full { flex-wrap:wrap; row-gap:2px; }
+    @container (max-width: 420px) { .ot-media-bar-full .ot-media-timeline { order:-1; flex:1 0 100%; } }
+    .ot-media-tick { position:absolute; top:5px; width:2px; height:6px; margin-left:-1px; background:#16161c; pointer-events:none; }
     .ot-media-bar-audio { width:520px; max-width:100%; border-radius:8px; }
     .ot-media-cues { position:absolute; left:4%; right:4%; bottom:60px; z-index:1; pointer-events:none;
       text-align:center; color:#fff; font:600 clamp(15px, 2.6vw, 30px)/1.35 system-ui, sans-serif; text-shadow:0 0 4px #000, 0 1px 2px #000; }
@@ -164,7 +199,7 @@ function ensureStyles(): void {
     .ot-media:fullscreen video, .ot-media:fullscreen .ot-media-canvas { width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; }
     /* libass canvas parent: out of the flex flow, pinned to the video's box (octopus
        sets position:relative inline, hence the !important). */
-    .ot-media-stage .libassjs-canvas-parent { position:absolute !important; top:0; left:0;
+    .ot-media-stage .libassjs-canvas-parent { position:absolute !important; top:0; left:0; z-index:1;
       pointer-events:none; } /* decoration: a tap on a subtitle still reaches the video */
     /* A percentage here would resolve against the stage, which sizes itself from this
        element: the two waited on each other and the player came up empty. */
@@ -259,7 +294,10 @@ function ensureStyles(): void {
     .ot-media-ratebtn { font:600 12px system-ui, sans-serif; font-variant-numeric:tabular-nums; }
     .ot-media-menu { position:absolute; top:44px; left:14px; z-index:3; width:max-content; max-width:min(280px, 80vw);
       background:rgba(24,24,30,0.97); color:#eee; font:13px system-ui, sans-serif;
-      border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:6px; }
+      border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:6px; overflow:auto; }
+    .ot-media-menu .ot-media-step { display:flex; align-items:center; gap:6px; padding:2px 8px 2px 22px; }
+    .ot-media-menu .ot-media-step span { flex:1 1 auto; font-variant-numeric:tabular-nums; }
+    .ot-media-menu .ot-media-step button { width:40px; min-height:36px; padding:0; text-align:center; font-size:17px; }
     .ot-media-menu h4 { margin:4px 8px; font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:#9aa; }
     .ot-media-menu button { display:block; width:100%; text-align:left; font:inherit; color:inherit;
       background:none; border:0; border-radius:6px; padding:6px 8px; cursor:pointer; }
@@ -280,10 +318,13 @@ const ICONS = {
   volume: SVG('<path d="M4 9v6h3.5L12 19V5L7.5 9H4z"/><path d="M15 8.8a4 4 0 0 1 0 6.4M17.4 6a7 7 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
   muted: SVG('<path d="M4 9v6h3.5L12 19V5L7.5 9H4z"/><path d="m15.5 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
   audio: SVG('<path d="M4 10h2v4H4zm3.5-3h2v10h-2zM11 4h2v16h-2zm3.5 4h2v8h-2zM18 10h2v4h-2z"/>'),
+  chapters: SVG('<path d="M6 3h12v18l-6-4-6 4z"/>'),
+  lyrics: SVG('<path d="M10 4v9.6A3.5 3.5 0 1 0 12 17V8h5V4zM3 6h5v2H3zm0 4h5v2H3z"/>'),
   fullscreen: SVG('<path d="M4 9V4h5v2H6v3H4zm11-5h5v5h-2V6h-3V4zM4 15h2v3h3v2H4v-5zm14 0h2v5h-5v-2h3v-3z"/>'),
 };
 
 const SEEK_STEP = 5; // seconds
+const DELAY_STEP = 0.1; // seconds, for subtitle timing
 const VOLUME_STEP = 0.05;
 const RATE_STEP = 0.2;
 const RATE_KEY = "mediaplay.rate"; // playback speed, remembered across files
@@ -362,6 +403,7 @@ class MediaPlayer implements MediaPlayerHandle {
   private teardown: (() => void)[] = [];
   private decodedAudio: SyncedAudioHandle | null = null;
   private refreshControls: (() => void) | null = null;
+  private keepPlace: (() => void) | null = null;
   private readonly S: MediaStrings;
   private readonly workerUrl: string;
   private readonly fontUrl: string;
@@ -422,7 +464,7 @@ class MediaPlayer implements MediaPlayerHandle {
       if (!legacy) m.src = this.url;
       // Embedded hosts (a subtitle editor) keep the native bar unless they ask for ours:
       // they lay out around the player and drive playback themselves.
-      const ownBar = !!legacy || (!isAudio && (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own");
+      const ownBar = !!legacy || (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own";
       m.controls = !ownBar;
       // Inline playback, or iOS hands the video to the system player and our bar is gone.
       if (ownBar) (m as HTMLVideoElement).playsInline = true;
@@ -452,10 +494,20 @@ class MediaPlayer implements MediaPlayerHandle {
       };
       // Top-centre banner that fades on its own; used for notices like "audio codec
       // unsupported", which shouldn't permanently cover the (still-playing) video.
-      const showToast = (text: string, ms = 6500) => {
+      const showToast = (text: string, ms = 6500, action?: { label: string; run: () => void }) => {
         const toast = document.createElement("div");
         toast.className = "ot-media-toast";
         toast.textContent = text;
+        if (action) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = action.label;
+          b.addEventListener("click", () => {
+            action.run();
+            toast.remove();
+          });
+          toast.appendChild(b);
+        }
         wrap.appendChild(toast);
         window.requestAnimationFrame(() => toast.classList.add("show"));
         window.setTimeout(() => {
@@ -492,11 +544,30 @@ class MediaPlayer implements MediaPlayerHandle {
       };
       const savedRate = Number(localStorage.getItem(RATE_KEY));
       if (savedRate && savedRate !== 1) m.addEventListener("loadeddata", () => setRate(savedRate, false), { once: true });
-      // Assigned in the video-only tracks section below; C toggles subtitles.
+      // Where this file was left, and how late its subtitles are shown.
+      const fileId = source.filename ? fingerprint(source.filename, srcBlob.size) : null;
+      const remembered = fileId && !this.opts.embedded ? recallFile(fileId) : {};
+      let subDelay = remembered.delay ?? 0;
+      if (fileId && (this.opts.resume ?? !this.opts.embedded)) this.followPlace(m, fileId, isAudio, remembered.t, (t) =>
+        showToast(S.resumedAt.replace("{time}", fmtClock(t)), 8000, { label: S.startOver, run: () => (m.currentTime = 0) }));
+      // Assigned in the tracks section below; C toggles subtitles, G and H shift them.
       let toggleSubs: () => void = () => undefined;
+      let shiftSubs: (by: number) => void = () => undefined;
+      let chapters: Chapter[] = [];
+      const goChapter = (by: number): void => {
+        const at = chapterAt(chapters, m.currentTime);
+        // Back goes to the start of this chapter first, unless it has only just begun.
+        const back = by < 0 && at >= 0 && m.currentTime - chapters[at]!.start > 3;
+        const to = chapters[Math.max(0, back ? at : at + by)];
+        if (!to) return;
+        m.currentTime = to.start;
+        flashBadge(to.title || fmtClock(to.start));
+      };
+      const choice = isAudio ? null : legacy?.controls.deinterlace ?? new DeinterlaceChoice();
       // Our control bar, built after the tracks section below (it hosts no track UI yet);
       // the idle-hide and the click handlers there need to know whether it exists.
       let bar: HTMLElement | null = null;
+      let drawTicks: () => void = () => undefined;
       let bigPlay: HTMLElement | null = null; // centre play/pause, fullscreen only
       // Every popup in the bar registers here: opening one closes the others.
       const popClosers: (() => void)[] = [];
@@ -605,6 +676,17 @@ class MediaPlayer implements MediaPlayerHandle {
           case "c":
             toggleSubs();
             break;
+          case "g":
+            shiftSubs(-DELAY_STEP);
+            break;
+          case "h":
+            shiftSubs(DELAY_STEP);
+            break;
+          case "PageUp":
+          case "PageDown":
+            if (!chapters.length) return;
+            goChapter(key === "PageUp" ? -1 : 1);
+            break;
           case "ArrowLeft":
             m.currentTime = Math.max(0, m.currentTime - SEEK_STEP);
             flashSeek();
@@ -688,6 +770,18 @@ class MediaPlayer implements MediaPlayerHandle {
         const knob = document.createElement("div");
         knob.className = "ot-media-knob";
         timeline.append(buffered, played, knob);
+        drawTicks = () => {
+          timeline.querySelectorAll(".ot-media-tick").forEach((t) => t.remove());
+          if (!(m.duration > 0) || !Number.isFinite(m.duration)) return;
+          for (const c of chapters) {
+            if (c.start <= 0 || c.start >= m.duration) continue;
+            const tick = document.createElement("div");
+            tick.className = "ot-media-tick";
+            tick.style.left = `${(c.start / m.duration) * 100}%`;
+            knob.before(tick);
+          }
+        };
+        m.addEventListener("durationchange", drawTicks);
         const clock = document.createElement("span");
         clock.className = "ot-media-clock";
         // Volume: just the icon in the bar, with the slider in a popup above it, so the
@@ -858,7 +952,7 @@ class MediaPlayer implements MediaPlayerHandle {
         const stamp = document.createElement("span");
         preview.append(shot, stamp);
         timeline.appendChild(preview);
-        const wantThumbs = !legacy && (this.opts.thumbnails ?? !this.opts.embedded);
+        const wantThumbs = !legacy && !isAudio && (this.opts.thumbnails ?? !this.opts.embedded);
         let thumbs: Thumbnailer | null = null;
         let thumbsAsked = false;
         let hoverAt = -1;
@@ -907,7 +1001,8 @@ class MediaPlayer implements MediaPlayerHandle {
           const half = preview.offsetWidth / 2 || 85;
           const x = Math.min(box.right - 4 - half, Math.max(box.left + 4 + half, clientX));
           preview.style.left = `${x - r.left}px`;
-          stamp.textContent = fmtClock(t);
+          const named = chapters[chapterAt(chapters, t)]?.title;
+          stamp.textContent = named ? `${fmtClock(t)} · ${named}` : fmtClock(t);
           if (!thumbsAsked) {
             thumbsAsked = true;
             void import("./thumbs").then(async ({ createThumbnailer }) => {
@@ -978,11 +1073,13 @@ class MediaPlayer implements MediaPlayerHandle {
         this.teardown.push(stopLoop);
         return el;
       };
-      if (!isAudio) {
+      {
         interface SubEntry {
           label: string;
           lang: string;
           vtt: string;
+          /** Sound has no picture to write over: the lines, for the panel above the controls. */
+          lines?: LyricLine[];
           /** Full .ass text: selected tracks render styled via libass (lazy WASM). */
           assDoc?: string;
           el: HTMLTrackElement | null;
@@ -1018,10 +1115,13 @@ class MediaPlayer implements MediaPlayerHandle {
         // libass renders for video.currentTime, which trails the picture on screen, so
         // subtitles typeset one event per frame (to sit on moving text) draw a frame or more
         // late. Measure the real timing off the frame callback and lead by it.
+        let retime: () => void = () => undefined;
         const followFrames = (oct: OctopusTiming) => {
           const v = m as HTMLVideoElement & {
             requestVideoFrameCallback?: (cb: (now: number, md: { mediaTime: number }) => void) => number;
           };
+          retime = () => { if (octopus === (oct as unknown)) oct.timeOffset = -subDelay; };
+          retime();
           if (!v.requestVideoFrameCallback) return;
           let offset = 0;
           let frame = 0;
@@ -1032,8 +1132,9 @@ class MediaPlayer implements MediaPlayerHandle {
           this.teardown.push(() => { stopped = true; });
           // Paused, the picture is simply the frame at currentTime, so the lead would show
           // the next frame's subtitle: drop it, and let playback measure it again.
-          const onPause = () => { if (octopus === (oct as unknown)) oct.timeOffset = 0; };
-          const onPlay = () => { if (octopus === (oct as unknown) && offset) oct.timeOffset = offset; };
+          const onPause = () => { if (octopus === (oct as unknown)) oct.timeOffset = -subDelay; };
+          const onPlay = () => { if (octopus === (oct as unknown) && offset) oct.timeOffset = offset - subDelay; };
+          retime = () => { if (octopus === (oct as unknown)) oct.timeOffset = (m.paused ? 0 : offset) - subDelay; };
           m.addEventListener("pause", onPause);
           m.addEventListener("playing", onPlay);
           this.teardown.push(() => {
@@ -1056,7 +1157,7 @@ class MediaPlayer implements MediaPlayerHandle {
               const want = Math.min(skew + frame / 2 + Math.min(paint, frame), frame * 1.5);
               if (Math.abs(want - offset) > 0.005) {
                 offset = want;
-                oct.timeOffset = want;
+                oct.timeOffset = want - subDelay;
               }
             }
             v.requestVideoFrameCallback?.(step);
@@ -1130,14 +1231,17 @@ class MediaPlayer implements MediaPlayerHandle {
         btn.setAttribute("aria-label", S.tracksMenu);
         // One popup per button: subtitles, audio and speed each get their own, instead of
         // one menu piling up three unrelated lists. The native bar keeps a combined one.
-        type MenuKind = "subs" | "audio" | "speed";
+        type MenuKind = "subs" | "audio" | "speed" | "picture" | "chapters";
         const pops: { el: HTMLElement; btn: HTMLElement; kinds: MenuKind[] }[] = [];
         let audioBtn: HTMLButtonElement | null = null;
+        let chapterBtn: HTMLButtonElement | null = null;
+        let repaintPicture: () => void = () => undefined;
         const closePops = closeAllPops;
         const placePop = (el: HTMLElement, anchor: HTMLElement) => {
           if (!bar) return; // the floating menu keeps its CSS position
           const s = stage.getBoundingClientRect();
           const b = anchor.getBoundingClientRect();
+          el.style.maxHeight = `${Math.max(120, Math.round(bar.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 20))}px`;
           el.style.bottom = `${Math.round(s.bottom - bar.getBoundingClientRect().top + 8)}px`;
           const w = el.offsetWidth;
           el.style.left = `${Math.round(Math.min(s.width - w - 8, Math.max(8, b.left + b.width / 2 - s.left - w / 2)))}px`;
@@ -1247,25 +1351,67 @@ class MediaPlayer implements MediaPlayerHandle {
 
         const fileInput = document.createElement("input");
         fileInput.type = "file";
-        fileInput.accept = ".srt,.vtt,.ass,.ssa";
+        fileInput.accept = ".srt,.vtt,.ass,.ssa,.lrc";
         fileInput.hidden = true;
         fileInput.addEventListener("change", async () => {
           const f = fileInput.files?.[0];
           fileInput.value = "";
           closePops();
           if (!f) return;
-          try {
-            const raw = new Uint8Array(await f.arrayBuffer());
-            const vtt = subtitleFileToVtt(f.name, raw);
-            const isAss = /\.(ass|ssa)$/i.test(f.name);
-            addSubTrack(
-              { label: f.name.replace(/\.[^.]+$/, ""), lang: "und", vtt, assDoc: isAss ? decodeSubtitleBytes(raw) : undefined },
-              true,
-            );
-          } catch {
-            /* unreadable subtitle file */
-          }
+          await loadSubFile(f.name, f, true).catch(() => undefined); // unreadable subtitle file
         });
+
+        const loadSubFile = async (name: string, file: Blob, select: boolean): Promise<void> => {
+          const raw = new Uint8Array(await file.arrayBuffer());
+          if (!this.wrap) return;
+          const label = name.replace(/\.[^.]+$/, "");
+          const text = decodeSubtitleBytes(raw);
+          if (/\.lrc$/i.test(name)) return addLyrics(text, label, select);
+          addSubTrack({ label, lang: "und", vtt: subtitleFileToVtt(name, raw), assDoc: /\.(ass|ssa)$/i.test(name) ? text : undefined }, select);
+        };
+        const addLyrics = (text: string, label: string, select: boolean): void => {
+          const lines = parseLrc(text);
+          if (!lines.length || (!isAudio && lines[0]!.t === null)) return; // untimed words have no place over a picture
+          addSubTrack({ label, lang: "und", vtt: isAudio ? "" : lrcToVtt(text), lines }, select);
+        };
+
+        // Cue times as the file has them, so shifting is always from the original.
+        const cueTimes = new WeakMap<TextTrackCue, [number, number]>();
+        const shiftCues = (el: HTMLTrackElement | null): void => {
+          for (const c of el?.track.cues ?? []) {
+            const at = cueTimes.get(c) ?? [c.startTime, c.endTime];
+            cueTimes.set(c, at);
+            c.endTime = Math.max(0, at[1] + subDelay);
+            c.startTime = Math.max(0, at[0] + subDelay);
+          }
+        };
+        let showDelay: () => void = () => undefined;
+        shiftSubs = (by) => {
+          if (activeSub < 0) return;
+          subDelay = by ? Math.round((subDelay + by) * 10) / 10 : 0;
+          for (const e of subTracks) shiftCues(e.el);
+          retime();
+          lyrics?.paint();
+          const live = octopus as { lastRenderTime?: number; setCurrentTime?: (t: number) => void } | null;
+          if (live && m.paused) {
+            if (typeof live.lastRenderTime === "number") live.lastRenderTime = -1;
+            live.setCurrentTime?.(m.currentTime - subDelay + 0.001);
+          }
+          if (fileId) rememberFile(fileId, { delay: subDelay || null });
+          showDelay();
+          flashBadge(`${S.subtitleDelay} ${fmtDelay()}`);
+        };
+        const fmtDelay = () => `${subDelay > 0 ? "+" : ""}${subDelay.toFixed(1)} s`;
+        const lyrics = isAudio ? this.mountLyrics(stage, m, () => subDelay) : null;
+        let overlayOn = false; // our own picture covers the video, and with it its text tracks
+        const onOverlay = (on: boolean): void => {
+          overlayOn = on;
+          for (const e of subTracks) {
+            e.el?.remove();
+            e.el = null;
+          }
+          if (activeSub >= 0) setSub(activeSub);
+        };
 
         let cueHost: HTMLVideoElement | null = null;
         const attachTrackEl = (entry: SubEntry): HTMLTrackElement => {
@@ -1277,7 +1423,8 @@ class MediaPlayer implements MediaPlayerHandle {
           this.subUrls.push(url);
           track.src = url;
           // A canvas shows no text tracks: a spare video element parses the cues, we draw them.
-          if (legacy) {
+          track.addEventListener("load", () => shiftCues(track));
+          if (legacy || overlayOn) {
             cueHost ??= this.mountCues(stage, m);
             cueHost.appendChild(track);
           } else m.appendChild(track);
@@ -1286,6 +1433,12 @@ class MediaPlayer implements MediaPlayerHandle {
         const setSub = (i: number) => {
           activeSub = i;
           if (i >= 0) lastSub = i;
+          if (lyrics) {
+            const e = subTracks[i];
+            lyrics.show(e ? (e.lines ?? linesFromVtt(e.vtt)) : []);
+            rebuildMenu();
+            return;
+          }
           if (octopusFor !== i) dropOctopus();
           const target = i >= 0 ? subTracks[i] : undefined;
           // ASS tracks render styled via libass; the file's embedded fonts (and any host
@@ -1414,8 +1567,9 @@ class MediaPlayer implements MediaPlayerHandle {
         /** Fill one popup with the lists it owns. */
         const fillMenu = (host: HTMLElement, kinds: MenuKind[]) => {
           host.textContent = "";
+          const shown = kinds.filter((k) => k !== "picture" || (choice && mayBeInterlaced((m as HTMLVideoElement).videoHeight)));
           const section = (label: string) => {
-            if (kinds.length < 2) return; // a single-list popup needs no heading
+            if (shown.length < 2) return; // a single-list popup needs no heading
             const h = document.createElement("h4");
             h.textContent = label;
             host.appendChild(h);
@@ -1442,8 +1596,34 @@ class MediaPlayer implements MediaPlayerHandle {
                 closePops();
               }),
             );
-            item(S.loadSubtitles, false, () => fileInput.click(), true);
+            item(isAudio ? S.loadLyrics : S.loadSubtitles, false, () => fileInput.click(), true);
+            if (activeSub >= 0) {
+              const row = document.createElement("div");
+              row.className = "ot-media-step";
+              const value = document.createElement("span");
+              showDelay = () => (value.textContent = `${S.subtitleDelay} ${fmtDelay()}`);
+              showDelay();
+              row.appendChild(value);
+              for (const [sign, label, by] of [["\u2212", S.subtitlesEarlier, -DELAY_STEP], ["+", S.subtitlesLater, DELAY_STEP]] as const) {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.setAttribute("role", "menuitem");
+                b.textContent = sign;
+                b.title = label;
+                b.setAttribute("aria-label", label);
+                b.addEventListener("click", () => shiftSubs(by));
+                row.appendChild(b);
+              }
+              host.appendChild(row);
+            }
           }
+          if (kinds.includes("chapters"))
+            chapters.forEach((c, i) =>
+              item(`${fmtClock(c.start)}  ${c.title || `#${i + 1}`}`, i === chapterAt(chapters, m.currentTime), () => {
+                m.currentTime = c.start;
+                closePops();
+              }),
+            );
           if (kinds.includes("audio") && audioTracks.length > 1) {
             section(S.audioTracks);
             audioTracks.forEach((a, i) => item(a.label || a.language || `#${i + 1}`, activeAudio === i, () => void switchAudio(i)));
@@ -1456,10 +1636,21 @@ class MediaPlayer implements MediaPlayerHandle {
                 closePops();
               });
           }
+          if (shown.includes("picture") && choice) {
+            section(S.deinterlace);
+            for (const [mode, label] of [["auto", S.automatic], ["on", S.on], ["off", S.off]] as [DeinterlaceMode, string][])
+              item(label, choice.mode === mode, () => {
+                choice.set(mode);
+                repaintPicture();
+                closePops();
+              });
+          }
         };
         const rebuildMenu = () => {
           for (const p of pops) fillMenu(p.el, p.kinds);
           if (audioBtn) audioBtn.hidden = audioTracks.length < 2; // only worth a button with a choice
+          if (chapterBtn) chapterBtn.hidden = !chapters.length;
+          bar?.classList.toggle("ot-media-bar-full", chapters.length > 0);
         };
 
         // Decoded audio needs only the track list, which sits at the head of the file: start it
@@ -1485,7 +1676,7 @@ class MediaPlayer implements MediaPlayerHandle {
             audioTracks = legacy.controls.audioTracks().map((codec, i) => ({ number: i, codec, language: "", label: "" }));
             rebuildMenu();
           });
-        else window.setTimeout(async () => {
+        else if (!isAudio) window.setTimeout(async () => {
           if (!this.wrap) return;
           try {
             const blob = this.eagerBytes ? null : srcBlob;
@@ -1516,7 +1707,30 @@ class MediaPlayer implements MediaPlayerHandle {
             /* track info is best-effort */
           }
         });
-        const ownFs = !!document.fullscreenEnabled && !!wrap.requestFullscreen;
+        // Subtitles and lyrics lying beside the file, then what the file says about itself.
+        void (async () => {
+          await Promise.resolve(); // once mounted
+          for (const [i, side] of (source.sidecars ?? []).entries())
+            await side.load().then((b) => loadSubFile(side.name, b, i === 0 && activeSub < 0)).catch(() => undefined);
+          if (legacy || !this.wrap || this.opts.embedded) return;
+          let found = await readChapters(srcBlob).catch(() => []);
+          if (isAudio) {
+            const mb = await import("mediabunny");
+            const tags = await new mb.Input({ source: new mb.BlobSource(srcBlob), formats: mb.ALL_FORMATS }).getMetadataTags().catch(() => null);
+            if (!this.wrap) return;
+            if (!found.length) found = commentChapters(tags?.raw as Record<string, unknown> | undefined);
+            if (tags?.lyrics) addLyrics(tags.lyrics, S.lyrics, activeSub < 0);
+          }
+          if (!this.wrap) return;
+          chapters = found;
+          drawTicks();
+          rebuildMenu();
+        })().catch(() => undefined);
+        if (choice) {
+          if (legacy) repaintPicture = () => legacy.controls.repaint();
+          else repaintPicture = this.mountDeinterlacer(stage, m as HTMLVideoElement, choice, onOverlay);
+        }
+        const ownFs = !isAudio && !!document.fullscreenEnabled && !!wrap.requestFullscreen;
         // Our own fullscreen button: the native bar's takes the bare video, where the
         // styled-subtitle canvas cannot follow, so that one is hidden when it exists.
         if (ownFs && !ownBar) wrap.classList.add("ot-media-ownfs");
@@ -1530,9 +1744,10 @@ class MediaPlayer implements MediaPlayerHandle {
         const showCC = !this.opts.embedded;
         if (ownBar) {
           btn.className = "ot-media-barbtn";
-          btn.textContent = "CC";
-          btn.title = S.subtitles;
-          btn.setAttribute("aria-label", S.subtitles);
+          if (isAudio) btn.innerHTML = ICONS.lyrics;
+          else btn.textContent = "CC";
+          btn.title = isAudio ? S.lyrics : S.subtitles;
+          btn.setAttribute("aria-label", btn.title);
           fsBtn.className = "ot-media-barbtn";
           // The speed button wears the current rate, which is also what it is for.
           const speedBtn = document.createElement("button");
@@ -1550,17 +1765,25 @@ class MediaPlayer implements MediaPlayerHandle {
           audioBtn.title = S.audioTracks;
           audioBtn.setAttribute("aria-label", S.audioTracks);
           audioBtn.hidden = true; // shown once the file turns out to have several tracks
-          const extras: HTMLElement[] = [speedBtn];
+          chapterBtn = document.createElement("button");
+          chapterBtn.type = "button";
+          chapterBtn.className = "ot-media-barbtn";
+          chapterBtn.innerHTML = ICONS.chapters;
+          chapterBtn.title = S.chapters;
+          chapterBtn.setAttribute("aria-label", S.chapters);
+          chapterBtn.hidden = true; // shown once the file turns out to have some
+          const extras: HTMLElement[] = [chapterBtn, speedBtn];
           if (showCC) extras.push(audioBtn, btn);
           if (ownFs) extras.push(fsBtn);
           bar = buildBar(extras);
-          stage.append(makePop(speedBtn, ["speed"]));
+          if (isAudio) bar.classList.add("ot-media-bar-audio");
+          stage.append(makePop(speedBtn, ["speed", "picture"]), makePop(chapterBtn, ["chapters"]));
           if (showCC) stage.append(makePop(audioBtn, ["audio"]), makePop(btn, ["subs"]));
           for (const p of pops) p.el.classList.add("ot-media-menu-up"); // they hang above the bar
         } else {
           fsBtn.className = "ot-media-tracksbtn ot-media-fsbtn";
           if (this.opts.embedded) fsBtn.style.left = "14px";
-          if (showCC) {
+          if (showCC && !isAudio) {
             wrap.appendChild(btn);
             wrap.appendChild(makePop(btn, ["subs", "audio"])); // one floating menu, as before
           }
@@ -1569,15 +1792,12 @@ class MediaPlayer implements MediaPlayerHandle {
         rebuildMenu();
         wrap.appendChild(fileInput);
       }
-      if (legacy && isAudio) {
-        bar = buildBar([]);
-        bar.classList.add("ot-media-bar-audio");
-      }
       if (bar) stage.appendChild(bar);
       if (bigPlay && !isAudio) stage.appendChild(bigPlay);
       wrap.appendChild(stage);
       wrap.appendChild(rateBadge);
       this.opts.chrome?.({ wrap, stage, bar, media: m, isAudio });
+      this.opts.onMedia?.(m, isAudio);
     } else if (source.url) {
       this.mountRemote(wrap, source.url, mime);
     } else {
@@ -1589,6 +1809,136 @@ class MediaPlayer implements MediaPlayerHandle {
     if (!reused) container.appendChild(wrap);
     this.wrap = wrap;
     wrap.focus();
+  }
+
+  /** Go back to where the file was left, and keep note of where it is. */
+  private followPlace(m: HTMLMediaElement, id: string, isAudio: boolean, from: number | undefined, tell: (t: number) => void): void {
+    let settled = !from; // until the old place is reached, 0:00 must not overwrite it
+    let told = false;
+    let last = 0;
+    const back = () => {
+      if (settled || !from) return;
+      if (Number.isFinite(m.duration) && from >= m.duration) return void (settled = true);
+      m.currentTime = from;
+      if (!told) tell(from);
+      told = true;
+    };
+    m.addEventListener("loadedmetadata", back); // again if the file had to be converted
+    const keep = () => {
+      if (settled && m.duration > 0 && Number.isFinite(m.duration)) rememberFile(id, { t: m.ended ? null : placeToKeep(m.currentTime, m.duration, isAudio) });
+    };
+    m.addEventListener("timeupdate", () => {
+      if (!settled && m.readyState >= 2 && !m.seeking) settled = m.currentTime > 1;
+      if (performance.now() - last < 5000) return;
+      last = performance.now();
+      keep();
+    });
+    for (const ev of ["pause", "ended", "seeked"]) m.addEventListener(ev, keep);
+    const hidden = () => document.hidden && keep();
+    document.addEventListener("visibilitychange", hidden);
+    this.teardown.push(() => document.removeEventListener("visibilitychange", hidden));
+    this.keepPlace = keep;
+  }
+
+  /** Lyrics above the controls of a sound: the line being sung stands out and stays in view. */
+  private mountLyrics(stage: HTMLElement, m: HTMLMediaElement, delay: () => number): { show(lines: LyricLine[]): void; paint(): void } {
+    const panel = document.createElement("div");
+    panel.className = "ot-media-lyrics";
+    panel.hidden = true;
+    panel.tabIndex = 0;
+    panel.setAttribute("role", "region");
+    panel.setAttribute("aria-label", this.S.lyrics);
+    stage.insertBefore(panel, m);
+    let lines: LyricLine[] = [];
+    let at = -1;
+    let touchedAt = -Infinity; // someone reading ahead is not pulled back at once
+    for (const ev of ["wheel", "pointerdown", "touchmove"]) panel.addEventListener(ev, () => (touchedAt = performance.now()), { passive: true });
+    const paint = () => {
+      const i = lyricAt(lines, m.currentTime - delay());
+      if (i === at || panel.hidden) return;
+      panel.children[at]?.removeAttribute("aria-current");
+      at = i;
+      const el = panel.children[i] as HTMLElement | undefined;
+      el?.setAttribute("aria-current", "true");
+      if (performance.now() - touchedAt < 4000) return;
+      const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollTo({ top: el ? el.offsetTop - panel.offsetTop - (panel.clientHeight - el.offsetHeight) / 2 : 0, behavior: smooth ? "smooth" : "auto" });
+    };
+    const timer = window.setInterval(() => !document.hidden && paint(), 100);
+    this.teardown.push(() => window.clearInterval(timer));
+    const show = (next: LyricLine[]) => {
+      lines = next;
+      at = -1;
+      panel.hidden = !next.length;
+      panel.replaceChildren(
+        ...next.map((l) => {
+          const el = document.createElement(l.t === null ? "p" : "button");
+          el.textContent = l.text || (l.t === null ? "" : "\u266a");
+          if (l.t !== null) {
+            (el as HTMLButtonElement).type = "button";
+            el.addEventListener("click", () => {
+              touchedAt = -Infinity;
+              m.currentTime = Math.max(0, l.t! + delay() + 0.01);
+            });
+          }
+          return el;
+        }),
+      );
+      paint();
+    };
+    return { show, paint };
+  }
+
+  /** Draws deinterlaced pictures over a video the browser plays. Returns what repaints the current one. */
+  private mountDeinterlacer(stage: HTMLElement, v: HTMLVideoElement, choice: DeinterlaceChoice, onOverlay: (on: boolean) => void): () => void {
+    const callback = (v as { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback?.bind(v);
+    if (!callback) return () => undefined;
+    let d: Deinterlacer | null = null;
+    let failed = false;
+    let on = false;
+    let stopped = false;
+    const place = () => {
+      if (d && on) Object.assign(d.canvas.style, { left: `${v.offsetLeft}px`, top: `${v.offsetTop}px`, width: `${v.offsetWidth}px`, height: `${v.offsetHeight}px` });
+    };
+    const ro = new ResizeObserver(place);
+    ro.observe(v);
+    ro.observe(stage);
+    const paint = () => {
+      const w = v.videoWidth;
+      const h = v.videoHeight;
+      let show = !failed && w > 0 && mayBeInterlaced(h) && choice.wanted(v, w, h, performance.now());
+      if (show && !d) {
+        d = Deinterlacer.create();
+        if (d) {
+          d.canvas.className = "ot-media-deint";
+          d.canvas.setAttribute("aria-hidden", "true");
+          stage.insertBefore(d.canvas, v.nextSibling);
+        }
+      }
+      if (show && !d?.draw(v, w, h)) {
+        failed = true;
+        show = false;
+      }
+      if (show !== on) {
+        on = show;
+        if (d) d.canvas.hidden = !on;
+        place();
+        onOverlay(on);
+      }
+    };
+    const step = () => {
+      if (stopped) return;
+      paint();
+      callback(step);
+    };
+    callback(step);
+    this.teardown.push(() => {
+      stopped = true;
+      ro.disconnect();
+      d?.canvas.remove();
+      d?.destroy();
+    });
+    return paint;
   }
 
   /** Draws the showing text track over our own picture. Returns the element that parses the cues. */
@@ -1642,6 +1992,7 @@ class MediaPlayer implements MediaPlayerHandle {
     });
     wrap.appendChild(stage);
     this.opts.chrome?.({ wrap, stage, bar: null, media: m, isAudio });
+    this.opts.onMedia?.(m, isAudio);
   }
 
   /** The oscilloscope over an audio file's empty stage, with its own on/off button.
@@ -1870,6 +2221,8 @@ importScripts(${JSON.stringify(worker)});`;
   }
 
   destroy(): void {
+    this.keepPlace?.();
+    this.keepPlace = null;
     this.decodedAudio?.destroy();
     this.decodedAudio = null;
     this.refreshControls = null;

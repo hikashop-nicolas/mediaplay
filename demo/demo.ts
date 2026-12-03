@@ -62,7 +62,10 @@ async function open(files: File[]): Promise<void> {
   }
   const entries = entriesFromFiles(files);
   if (entries.length > 1 || entries[0]?.parts) show(() => createMediaPlayer(playerEl, entries, { onError: (msg) => console.warn(msg) }));
-  else if (files[0]) await openOne(entries.length ? files.find((f) => f.name === entries[0]!.title)! : files[0]);
+  else if (entries[0]) {
+    const source = await entries[0].load();
+    show(() => createMediaPlayer(playerEl, source, { onError: (msg) => console.warn(msg) }));
+  } else if (files[0]) await openOne(files[0]);
 }
 
 fileInput.addEventListener("change", () => {

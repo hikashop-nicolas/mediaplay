@@ -61,7 +61,7 @@ export interface PlaylistHandle extends MediaPlayerHandle {
 
 const REPEAT_KEY = "mediaplay.repeat";
 const SHUFFLE_KEY = "mediaplay.shuffle";
-const AUDIO_NAME = /\.(mp3|m4a|aac|flac|wav|oga|ogg|opus|weba|mka|wma)(\?|#|$)/i;
+const AUDIO_NAME = /\.(mp3|m4a|m4b|aac|flac|wav|oga|ogg|opus|weba|mka|wma)(\?|#|$)/i;
 /** Long enough to read why an entry was passed over, short enough not to feel stuck. */
 const SKIP_DELAY_MS = 2000;
 
