@@ -1,6 +1,6 @@
 // Interlaced video (DVD, TV, camcorders) holds two moments in one picture, on alternate lines,
 // which shows as combs on anything that moves. Detection on a few strips of the picture;
-// removal in a shader that rebuilds only the lines that are combed.
+// removal in a shader that keeps what stands still and rebuilds every other line of what moved.
 
 /** Heights interlaced video comes in. Everything else is left alone without looking. */
 export function mayBeInterlaced(height: number): boolean {
@@ -62,21 +62,28 @@ export class CombDetector {
 const VERTEX = `attribute vec2 p; varying vec2 uv;
 void main() { uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
 
-// Odd lines that differ from both neighbours in the same direction are rebuilt from the lines
-// above and below, along whichever of three directions matches best (so slanted edges stay smooth).
+// Odd lines are rebuilt where the picture changed since the one before it, or where they differ
+// from both neighbours: from the lines above and below, along whichever of three directions
+// matches best (so slanted edges stay smooth). What stands still keeps all its lines.
 const FRAGMENT = `precision highp float;
-varying vec2 uv; uniform sampler2D tex; uniform vec2 px;
+varying vec2 uv; uniform sampler2D tex; uniform sampler2D old; uniform vec2 px;
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec3 at(float x, float y) { return texture2D(tex, uv + vec2(x, y) * px).rgb; }
+vec3 was(float x, float y) { return texture2D(old, uv + vec2(x, y) * px).rgb; }
+float top3(vec3 v) { return max(v.r, max(v.g, v.b)); }
 void main() {
   vec3 c = at(0.0, 0.0);
   float line = floor(uv.y / px.y);
   if (mod(line, 2.0) < 0.5) { gl_FragColor = vec4(c, 1.0); return; }
   vec3 a = at(0.0, -1.0), b = at(0.0, 1.0);
-  float lc = lum(c), up = lc - lum(a), down = lc - lum(b);
-  float comb = up * down > 0.0 ? min(abs(up), abs(down)) : 0.0;
+  // Colour by colour: pink on blue combs as badly as white on black, at nearly one brightness.
+  vec3 up = c - a, down = c - b;
+  vec3 combs = min(abs(up), abs(down)) * step(0.0, up * down);
   // The same line two away belongs to the same moment: where it differs as much, this is detail.
-  float same = max(abs(lc - lum(at(0.0, -2.0))), abs(lc - lum(at(0.0, 2.0))));
+  vec3 sames = max(abs(c - at(0.0, -2.0)), abs(c - at(0.0, 2.0)));
+  float comb = top3(combs), same = top3(sames);
+  float moved = top3(max(abs(c - was(0.0, 0.0)), max(abs(a - was(0.0, -1.0)), abs(b - was(0.0, 1.0)))));
+  moved = max(moved, top3(max(abs(at(-2.0, 0.0) - was(-2.0, 0.0)), abs(at(2.0, 0.0) - was(2.0, 0.0)))));
   vec3 best = (a + b) * 0.5;
   float d0 = abs(lum(a) - lum(b));
   vec3 l1 = at(-1.0, -1.0), l2 = at(1.0, 1.0), r1 = at(1.0, -1.0), r2 = at(-1.0, 1.0);
@@ -84,14 +91,26 @@ void main() {
   if (dl < d0 * 0.8 && dl <= dr) best = (l1 + l2) * 0.5;
   else if (dr < d0 * 0.8) best = (r1 + r2) * 0.5;
   float k = smoothstep(0.02, 0.06, comb) * (1.0 - smoothstep(1.0, 2.0, same / max(comb, 0.001)));
+  k = max(k, smoothstep(0.03, 0.08, moved));
   gl_FragColor = vec4(mix(c, best, k), 1.0);
 }`;
 
 /** Draws pictures onto its canvas with the combs taken out. Null where there is no WebGL. */
 export class Deinterlacer {
   readonly canvas: HTMLCanvasElement;
+  private textures: [WebGLTexture, WebGLTexture];
+  private lastKey = NaN;
   private constructor(canvas: HTMLCanvasElement, private readonly gl: WebGLRenderingContext, private readonly px: WebGLUniformLocation | null) {
     this.canvas = canvas;
+    const make = (): WebGLTexture => {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const)
+        gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    this.textures = [make(), make()];
   }
 
   static create(): Deinterlacer | null {
@@ -113,14 +132,16 @@ export class Deinterlacer {
     const p = gl.getAttribLocation(program, "p");
     gl.enableVertexAttribArray(p);
     gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const)
-      gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.uniform1i(gl.getUniformLocation(program, "tex"), 0);
+    gl.uniform1i(gl.getUniformLocation(program, "old"), 1);
     return new Deinterlacer(canvas, gl, gl.getUniformLocation(program, "px"));
   }
 
-  /** False when the picture could not be drawn (a lost context): show the plain one instead. */
-  draw(source: TexImageSource, width: number, height: number): boolean {
+  /**
+   * False when the picture could not be drawn (a lost context): show the plain one instead.
+   * `key` tells pictures apart: the same one drawn again must not become its own predecessor.
+   */
+  draw(source: TexImageSource, width: number, height: number, key: number): boolean {
     const gl = this.gl;
     if (gl.isContextLost()) return false;
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -129,6 +150,12 @@ export class Deinterlacer {
     }
     gl.viewport(0, 0, width, height);
     gl.uniform2f(this.px, 1 / width, 1 / height);
+    if (key !== this.lastKey) this.textures.reverse();
+    this.lastKey = key;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures[1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures[0]);
     try {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     } catch {

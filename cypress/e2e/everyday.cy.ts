@@ -102,7 +102,8 @@ describe("everyday playback", () => {
         const before = comb(v[0] as HTMLVideoElement, 720, 576);
         const after = comb(c[0]!, 720, 576);
         cy.log(`combed ${before} -> ${after}`);
-        expect(after).to.be.lessThan(before / 3);
+        expect(before).to.be.greaterThan(5000);
+        expect(after).to.be.lessThan(before / 20);
       }),
     );
     cy.get('[aria-label="Speed"]').click();
@@ -132,6 +133,6 @@ describe("everyday playback", () => {
     };
     media(C).then((e) => { e[0]!.currentTime = 2; });
     cy.wait(800);
-    off("Automatic").then((clean) => off("Off").then((raw) => { cy.log(`${raw} -> ${clean}`); expect(clean).to.be.lessThan(raw / 2); }));
+    off("Automatic").then((clean) => off("Off").then((raw) => { cy.log(`${raw} -> ${clean}`); expect(raw).to.be.greaterThan(5000); expect(clean).to.be.lessThan(raw / 20); }));
   });
 });

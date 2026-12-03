@@ -1903,7 +1903,8 @@ class MediaPlayer implements MediaPlayerHandle {
 
   /** Draws deinterlaced pictures over a video the browser plays. Returns what repaints the current one. */
   private mountDeinterlacer(stage: HTMLElement, v: HTMLVideoElement, choice: DeinterlaceChoice, onOverlay: (on: boolean) => void): () => void {
-    const callback = (v as { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback?.bind(v);
+    const callback = (v as { requestVideoFrameCallback?: (cb: (now: number, md: { mediaTime: number }) => void) => number }).requestVideoFrameCallback?.bind(v);
+    let frameTime = -1;
     if (!callback) return () => undefined;
     let d: Deinterlacer | null = null;
     let failed = false;
@@ -1927,7 +1928,7 @@ class MediaPlayer implements MediaPlayerHandle {
           stage.insertBefore(d.canvas, v.nextSibling);
         }
       }
-      if (show && !d?.draw(v, w, h)) {
+      if (show && !d?.draw(v, w, h, frameTime)) {
         failed = true;
         show = false;
       }
@@ -1938,8 +1939,9 @@ class MediaPlayer implements MediaPlayerHandle {
         onOverlay(on);
       }
     };
-    const step = () => {
+    const step = (_now: number, md: { mediaTime: number }) => {
       if (stopped) return;
+      frameTime = md.mediaTime;
       paint();
       callback(step);
     };

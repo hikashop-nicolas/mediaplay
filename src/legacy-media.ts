@@ -470,7 +470,7 @@ class LegacyEngine implements LegacyControls {
     let picture: CanvasImageSource = p.f;
     if (this.deinterlace.wanted(p.f, w, h, performance.now())) {
       this.weaver ??= this.weaver === undefined ? Deinterlacer.create() : null;
-      if (this.weaver?.draw(p.f, w, h)) picture = this.weaver.canvas;
+      if (this.weaver?.draw(p.f, w, h, p.t)) picture = this.weaver.canvas;
     }
     this.g2?.drawImage(picture, 0, 0, this.canvas.width, this.canvas.height);
     p.f.close();
