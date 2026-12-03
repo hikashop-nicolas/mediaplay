@@ -8,7 +8,7 @@ import { isRemote, naturalCompare, splitPath, type PlaylistEntry } from "./playl
 const VIDEO_EXT = ["mp4", "m4v", "webm", "ogv", "mov", "mkv", "3gp", "3g2", "mts", "m2ts", "avi", "wmv", "asf", "mpg", "mpeg", "mpe", "vob", "m2v"];
 const AUDIO_EXT = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "flac", "weba", "mka", "wma"];
 const MEDIA_NAME = new RegExp(`\\.(${[...VIDEO_EXT, ...AUDIO_EXT].join("|")})$`, "i");
-const SIDECAR = /\.(lrc|srt|vtt|ass|ssa)$/i;
+const SIDECAR = /\.(lrc|srt|vtt|ass|ssa|cue)$/i;
 const AUDIO_NAME = new RegExp(`\\.(${AUDIO_EXT.join("|")})$`, "i");
 
 /** A MIME type for containers the browser does not name itself. */
@@ -81,6 +81,8 @@ export function sidecarsOf(file: FileSource, among: Iterable<FileSource>): FileS
   return [...among]
     .filter((f) => {
       const path = relativePath(f).toLowerCase();
+      // A sheet says inside which file it is for, so any in the same folder is worth a look.
+      if (path.endsWith(".cue")) return isAudioName(file.name) && path.slice(0, path.lastIndexOf("/") + 1) === stem.slice(0, stem.lastIndexOf("/") + 1);
       return SIDECAR.test(path) && path.startsWith(stem) && /^(\.[\w-]{1,20})?\.\w+$/.test(path.slice(stem.length));
     })
     .sort((a, b) => a.name.length - b.name.length || naturalCompare(a.name, b.name));
@@ -190,10 +192,14 @@ export function entriesFromPlaylist(
     if (isRemote(item.path)) {
       return { ...base, unavailable: "remote", load: async () => ({ url: item.path }) };
     }
-    const file = find(item.path);
+    let file = find(item.path);
+    // A CUE sheet still names the .wav its file was converted from.
+    if (item.chapters && !file) for (const ext of AUDIO_EXT) file ??= find(item.path.replace(/\.[^.\\/]+$/, `.${ext}`));
     if (!file) return { ...base, unavailable: "missing" };
     const entry = entryFromFile(file);
-    return { ...entry, title: item.title ?? entry.title, source: item.path, artist: item.artist, duration: item.duration };
+    const { chapters } = item;
+    const load = chapters ? async () => ({ ...(await entry.load()), chapters }) : entry.load;
+    return { ...entry, load, title: item.title ?? entry.title, source: item.path, artist: item.artist, duration: item.duration };
   });
 }
 

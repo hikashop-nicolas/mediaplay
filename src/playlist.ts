@@ -1,6 +1,9 @@
 // Playlist files as data: M3U/M3U8, PLS and XSPF in, M3U8 out. Pure functions with no DOM, so a
 // host can use them without the player, and they run in a worker as well as on the page.
 
+import type { Chapter } from "./chapters";
+import { parseCue } from "./cue";
+
 export interface PlaylistEntry {
   /** Where the file is: a relative or absolute path, or a URL. As written in the playlist. */
   path: string;
@@ -8,9 +11,11 @@ export interface PlaylistEntry {
   artist?: string;
   /** Seconds, when the playlist says. */
   duration?: number;
+  /** The songs inside it, when a CUE sheet lists them. */
+  chapters?: Chapter[];
 }
 
-export type PlaylistKind = "m3u" | "pls" | "xspf";
+export type PlaylistKind = "m3u" | "pls" | "xspf" | "cue";
 
 /** What a playlist is, by name. */
 export function playlistKind(filename: string): PlaylistKind | null {
@@ -18,6 +23,7 @@ export function playlistKind(filename: string): PlaylistKind | null {
   if (ext === "m3u" || ext === "m3u8") return "m3u";
   if (ext === "pls") return "pls";
   if (ext === "xspf") return "xspf";
+  if (ext === "cue") return "cue";
   return null;
 }
 
@@ -39,6 +45,17 @@ export function parsePlaylist(text: string, filename: string): PlaylistEntry[] {
   const kind = playlistKind(filename) ?? sniffKind(body);
   if (kind === "pls") return parsePls(body);
   if (kind === "xspf") return parseXspf(body);
+  if (kind === "cue")
+    return parseCue(body).map((f) => {
+      const album = f.chapters.length > 0;
+      const e: PlaylistEntry = { path: f.path };
+      const title = album ? f.title : f.first?.title;
+      const artist = (album ? undefined : f.first?.artist) ?? f.artist;
+      if (title) e.title = title;
+      if (artist) e.artist = artist;
+      if (album) e.chapters = f.chapters;
+      return e;
+    });
   return parseM3u(body);
 }
 

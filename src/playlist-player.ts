@@ -7,6 +7,7 @@
 
 import { createMediaPlayer as createSingle, type MediaPlayerHandle, type MediaPlayerOptions, type MediaSource, type PlayerChrome, type SubtitleFont } from "./player";
 import { strings, type MediaStrings } from "./i18n";
+import { recallQueue, rememberQueue } from "./resume";
 import { PlayQueue, type RepeatMode } from "./queue";
 
 /** One thing in the queue. Lazy, so a folder of hundreds holds no file until its turn. */
@@ -29,6 +30,7 @@ export interface QueueEntry {
 }
 
 export interface PlaylistOptions extends MediaPlayerOptions {
+  /** Where to start, unless this list was left somewhere else before (see `resume`). */
   startIndex?: number;
   repeat?: RepeatMode;
   shuffle?: boolean;
@@ -57,6 +59,8 @@ export interface PlaylistHandle extends MediaPlayerHandle {
   getShuffle(): boolean;
   add(entries: readonly QueueEntry[]): void;
   remove(index: number): void;
+  /** Put an entry somewhere else in the list. */
+  move(from: number, to: number): void;
 }
 
 const REPEAT_KEY = "mediaplay.repeat";
@@ -121,6 +125,9 @@ function ensureStyles(): void {
     .ot-pl-find { margin:10px 12px; min-height:44px; padding:0 12px; border-radius:8px; cursor:pointer; color:#fff;
       background:rgba(60,60,70,0.9); border:1px solid rgba(255,255,255,0.25); font:600 13px system-ui, sans-serif; }
     .ot-pl-find:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+    .ot-pl-grip { flex:none; width:36px; min-height:44px; background:none; border:0; color:#a8a8b3; cursor:grab; touch-action:none; }
+    .ot-pl-grip:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
+    .ot-pl-item.moving { background:#33333d; }
     .ot-pl-del { flex:none; width:44px; min-height:44px; background:none; border:0; color:#a8a8b3; font-size:18px; cursor:pointer; }
     @media (prefers-reduced-motion: reduce) { .ot-pl-osd { transition:none; } }
   `;
@@ -134,6 +141,7 @@ const ICONS = {
   shuffle: SVG('<path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2 1.4-1.4zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4h-5.5zm.3 9.4-1.4 1.4 3.1 3.1-2 2H20v-5.5l-2 2-3.2-3z"/>'),
   repeat: SVG('<path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>'),
   repeatOne: SVG('<path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/><path d="M13 15V9h-1l-2 1v1h1.5v4H13z"/>'),
+  grip: SVG('<path d="M4 9h16v2H4zm0 4h16v2H4z"/>'),
   list: SVG('<path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/>'),
 };
 
@@ -195,8 +203,9 @@ class PlaylistPlayer implements PlaylistHandle {
     this.entries = [...entries];
     const repeat = opts.repeat ?? ((recall(REPEAT_KEY) as RepeatMode | null) ?? "off");
     const shuffle = opts.shuffle ?? recall(SHUFFLE_KEY) === "1";
+    const left = this.resumes() ? recallQueue(this.sources()) : null;
     this.queue = new PlayQueue(this.entries.length, {
-      startIndex: opts.startIndex,
+      startIndex: left !== null && !this.entries[left]?.unavailable ? left : opts.startIndex,
       repeat: repeat === "all" || repeat === "one" ? repeat : "off",
       shuffle: shuffle && this.allAudio(),
     });
@@ -274,6 +283,21 @@ class PlaylistPlayer implements PlaylistHandle {
       } else void this.play(result.play);
     }
   }
+  move(from: number, to: number): void {
+    const [entry] = from === to || to < 0 || to >= this.entries.length ? [] : this.entries.splice(from, 1);
+    if (!entry) return;
+    this.entries.splice(to, 0, entry);
+    this.queue.move(from, to);
+    this.live.textContent = `${entry.title}: ${to + 1} / ${this.entries.length}`;
+    this.changed();
+  }
+
+  private resumes(): boolean {
+    return this.opts.resume ?? !this.opts.embedded;
+  }
+  private sources(): string[] {
+    return this.entries.map((e) => e.source ?? e.title);
+  }
   getBytes(): Uint8Array | undefined {
     return this.child?.getBytes();
   }
@@ -329,7 +353,10 @@ class PlaylistPlayer implements PlaylistHandle {
           return;
         }
       }
-      if (index === null) return;
+      if (index === null) {
+        if (auto && this.resumes()) rememberQueue(this.sources(), null); // heard to the end: start over next time
+        return;
+      }
       if (await this.reachable(index)) {
         this.failures = 0;
         await this.play(index);
@@ -380,6 +407,7 @@ class PlaylistPlayer implements PlaylistHandle {
       host: this.host,
     });
     if (this.subFonts.length) this.child.setSubtitleFonts(this.subFonts);
+    if (this.resumes()) rememberQueue(this.sources(), index);
     this.opts.onTrackChange?.(index, entry);
     if (source.blob) void this.readTags(index, source.blob, turn);
   }
@@ -438,6 +466,7 @@ class PlaylistPlayer implements PlaylistHandle {
   }
 
   private changed(): void {
+    if (this.resumes() && this.media && this.entries.length > 1) rememberQueue(this.sources(), this.queue.index);
     this.paint();
     this.opts.onQueueChange?.(this.entries);
   }
@@ -596,8 +625,57 @@ class PlaylistPlayer implements PlaylistHandle {
         e.stopPropagation();
       }
     });
+    // Dragging moves the row itself; the queue hears about it once, when it is dropped.
+    let dragging = false;
+    const drag = (grip: HTMLElement, li: HTMLElement, from: number) => {
+      grip.addEventListener("pointerdown", (e) => {
+        if (e.button) return;
+        e.preventDefault();
+        grip.focus();
+        try {
+          grip.setPointerCapture(e.pointerId);
+        } catch {
+          /* the window listeners follow it all the same */
+        }
+        dragging = true;
+        li.classList.add("moving");
+        const move = (ev: PointerEvent) => {
+          if (ev.pointerId !== e.pointerId) return;
+          const box = ol.getBoundingClientRect();
+          if (ev.clientY < box.top + 30) ol.scrollTop -= 12;
+          else if (ev.clientY > box.bottom - 30) ol.scrollTop += 12;
+          // Re-inserting the row would end the capture: move the others around it.
+          const before = li.previousElementSibling;
+          const after = li.nextElementSibling;
+          const middle = (el: Element) => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
+          if (before && ev.clientY < middle(before)) li.after(before);
+          else if (after && ev.clientY > middle(after)) li.before(after);
+        };
+        const end = (ev: PointerEvent) => {
+          if (ev.pointerId !== e.pointerId) return;
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", end);
+          window.removeEventListener("pointercancel", end);
+          dragging = false;
+          const to = [...ol.children].indexOf(li);
+          if (to < 0 || ev.type === "pointercancel" || to === from) return refresh();
+          this.move(from, to);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
+      });
+      grip.addEventListener("keydown", (e) => {
+        const to = from + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
+        if (to === from) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.move(from, to);
+        ol.children[Math.min(Math.max(to, 0), ol.children.length - 1)]?.querySelector<HTMLElement>(".ot-pl-grip")?.focus();
+      });
+    };
     const refresh = () => {
-      if (root.hidden) return;
+      if (root.hidden || dragging) return;
       find.hidden = !this.opts.onChooseFolder || !this.entries.some((e) => e.unavailable === "missing");
       ol.textContent = "";
       this.entries.forEach((entry, i) => {
@@ -638,7 +716,14 @@ class PlaylistPlayer implements PlaylistHandle {
         del.title = S.removeFromPlaylist;
         del.setAttribute("aria-label", `${S.removeFromPlaylist}: ${entry.title}`);
         del.addEventListener("click", () => this.remove(i));
-        li.append(pick, del);
+        const grip = document.createElement("button");
+        grip.type = "button";
+        grip.className = "ot-pl-grip";
+        grip.innerHTML = ICONS.grip;
+        grip.title = S.moveInPlaylist;
+        grip.setAttribute("aria-label", `${S.moveInPlaylist}: ${entry.title}`);
+        drag(grip, li, i);
+        li.append(grip, pick, del);
         ol.appendChild(li);
       });
       const current = ol.querySelector<HTMLElement>('[aria-current="true"]');

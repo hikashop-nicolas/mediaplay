@@ -33,6 +33,45 @@ export function placeToKeep(t: number, duration: number, isAudio: boolean): numb
   return t >= START && t < duration - tail ? t : null;
 }
 
+const QUEUES = "mediaplay.queues";
+
+function queues(): Record<string, { f: string; i: number; at: number }> {
+  try {
+    return (JSON.parse(localStorage.getItem(QUEUES) ?? "{}") as Record<string, { f: string; i: number; at: number }> | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** A list is known by what is in it, in whatever order. */
+const queueId = (sources: readonly string[]): string => fingerprint([...sources].sort().join("\n"), sources.length);
+
+/** The entry a list was left at, or null. */
+export function recallQueue(sources: readonly string[]): number | null {
+  if (sources.length < 2) return null;
+  const left = queues()[queueId(sources)];
+  if (!left) return null;
+  const is = (s: string | undefined): boolean => s !== undefined && fingerprint(s, 0) === left.f;
+  const i = is(sources[left.i]) ? left.i : sources.findIndex(is);
+  return i > 0 ? i : null;
+}
+
+/** Note where a list is; null forgets it, because it played to its end. */
+export function rememberQueue(sources: readonly string[], index: number | null): void {
+  if (sources.length < 2) return;
+  const store = queues();
+  const id = queueId(sources);
+  if (index === null) delete store[id];
+  else store[id] = { f: fingerprint(sources[index] ?? "", 0), i: index, at: Date.now() };
+  const ids = Object.keys(store).sort((a, b) => store[b]!.at - store[a]!.at);
+  for (const old of ids.slice(MAX_FILES)) delete store[old];
+  try {
+    localStorage.setItem(QUEUES, JSON.stringify(store));
+  } catch {
+    /* private mode */
+  }
+}
+
 function all(): Record<string, Remembered> {
   try {
     return (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Remembered> | null) ?? {};

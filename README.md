@@ -78,9 +78,10 @@ handle.destroy();
 - **Queues and playlists.** Hand it several files, a folder, or a playlist file and it plays
   them one after another: next and previous (`N` / `P`, the bar, or the headset keys where the
   browser has a media session), repeat off / all / one, shuffle for a queue of music, and a
-  list to jump around in, remove from, and see titles read from the files' tags. Fullscreen
+  list to jump around in, reorder (drag, or arrow keys), remove from, and see titles read from the files' tags. Fullscreen
   survives the jump to the next file, and only the file that is playing is ever open.
-  M3U, M3U8, PLS and XSPF are read; a queue can be written back as M3U8. See
+  A list opened again starts at the entry it was left at. M3U, M3U8, PLS, XSPF and CUE are read
+  (a CUE album shows its songs as chapters); a queue can be written back as M3U8. See
   [Playing several files](#playing-several-files).
 
 ## Playing several files

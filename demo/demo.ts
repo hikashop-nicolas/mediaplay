@@ -7,6 +7,7 @@ import {
   parsePlaylist,
   playlistKind,
   readDropped,
+  readPlaylistText,
   type MediaPlayerHandle,
 } from "../src/index";
 
@@ -47,10 +48,12 @@ async function openOne(file: File): Promise<void> {
 
 /** One or several files, a folder, or a playlist: whichever it is becomes a queue or a single file. */
 async function open(files: File[]): Promise<void> {
-  const playlist = files.find((f) => playlistKind(f.name));
+  // A CUE sheet beside its album goes with it; on its own it is a list of files to look for.
+  const hasMedia = entriesFromFiles(files).length > 0;
+  const playlist = files.find((f) => playlistKind(f.name) && !(hasMedia && /\.cue$/i.test(f.name)));
   if (playlist) {
     try {
-      const items = parsePlaylist(await playlist.text(), playlist.name);
+      const items = parsePlaylist(await readPlaylistText(playlist, playlist.name), playlist.name);
       const rel = (playlist as File & { webkitRelativePath?: string }).webkitRelativePath || playlist.name;
       const entries = entriesFromPlaylist(items, fileFinder(files, rel));
       show(() => createMediaPlayer(playerEl, entries, { allowRemote: async () => confirm("This playlist plays from the web. Allow it?") }));

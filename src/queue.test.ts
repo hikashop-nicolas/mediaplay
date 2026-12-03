@@ -201,3 +201,26 @@ describe("changing the queue while it plays", () => {
     expect(playThrough(q)).toEqual([0, 1, 2]);
   });
 });
+
+describe("moving an entry", () => {
+  it("keeps what plays, and plays on in the new order", () => {
+    const q = new PlayQueue(4, { startIndex: 1 });
+    q.move(1, 3); // a c d b
+    expect(q.index).toBe(3);
+    q.move(0, 3); // c d b a
+    expect(q.index).toBe(2);
+    expect(playThrough(q)).toEqual([2, 3]);
+    q.move(9, 0);
+    q.move(0, -1);
+    expect(q.length).toBe(4);
+  });
+
+  it("keeps a shuffled order", () => {
+    const names = ["a", "b", "c", "d", "e"];
+    const q = new PlayQueue(5, { shuffle: true, random: seeded(3) });
+    const before = q.playOrder().map((i) => names[i]);
+    q.move(4, 1);
+    names.splice(1, 0, ...names.splice(4, 1));
+    expect(q.playOrder().map((i) => names[i])).toEqual(before);
+  });
+});

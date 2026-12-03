@@ -1,6 +1,7 @@
 // Chapters, read from the few bytes of a file that list them: Matroska, MP4 (both the Nero list
 // and the QuickTime text track), MP3 (ID3 CHAP) and the CHAPTER001 comments of Ogg and FLAC.
 
+import { parseCue } from "./cue";
 import { readMkvChapters } from "./mkv";
 
 export interface Chapter {
@@ -54,6 +55,7 @@ export function commentChapters(raw: Record<string, unknown> | undefined): Chapt
     const name = upper.get(`${key}NAME`);
     list.push({ start: Number(t[1]) * 3600 + Number(t[2]) * 60 + Number(t[3]), title: typeof name === "string" ? name : "" });
   }
+  if (!list.length && typeof upper.get("CUESHEET") === "string") return parseCue(upper.get("CUESHEET") as string)[0]?.chapters ?? [];
   return tidyChapters(list);
 }
 

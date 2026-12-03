@@ -47,4 +47,5 @@ export {
 export { type FileSource, playlistFromEntries, sortMedia, entriesFromFiles, entriesFromPlaylist, entryFromFile, sidecarsOf, fileFinder, isMediaName, isAudioName } from "./sources";
 export { readChapters, type Chapter } from "./chapters";
 export { parseLrc, lrcToVtt, type LyricLine } from "./lrc";
+export { parseCue, readPlaylistText, type CueFile } from "./cue";
 export { readDropped } from "./dropped";

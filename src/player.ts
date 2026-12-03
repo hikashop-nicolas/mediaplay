@@ -5,6 +5,7 @@ import type { SyncedAudioHandle } from "./synced-audio";
 import { registerAlacDecoder, setAlacBase } from "./alac-decoder";
 import type { Thumbnailer } from "./thumbs";
 import { Visualizer, type VisualMode } from "./visualizer";
+import { cueChaptersFor, decodeCue } from "./cue";
 import { chapterAt, commentChapters, readChapters, type Chapter } from "./chapters";
 import { Deinterlacer, DeinterlaceChoice, mayBeInterlaced, type DeinterlaceMode } from "./deinterlace";
 import { linesFromVtt, lrcToVtt, lyricAt, parseLrc, type LyricLine } from "./lrc";
@@ -56,6 +57,8 @@ export interface MediaSource {
   filename?: string;
   /** Subtitle or lyrics files that belong to it (same name, beside it); the first one shows. */
   sidecars?: readonly SidecarFile[];
+  /** Its chapters, when the host knows better than the file does. */
+  chapters?: readonly Chapter[];
 }
 
 export interface SidecarFile {
@@ -1708,12 +1711,24 @@ class MediaPlayer implements MediaPlayerHandle {
           }
         });
         // Subtitles and lyrics lying beside the file, then what the file says about itself.
+        const showChapters = (list: readonly Chapter[]): void => {
+          if (!this.wrap || !list.length) return;
+          chapters = [...list];
+          drawTicks();
+          rebuildMenu();
+        };
         void (async () => {
           await Promise.resolve(); // once mounted
-          for (const [i, side] of (source.sidecars ?? []).entries())
-            await side.load().then((b) => loadSubFile(side.name, b, i === 0 && activeSub < 0)).catch(() => undefined);
+          showChapters(source.chapters ?? []);
+          for (const side of source.sidecars ?? []) {
+            const file = await side.load().catch(() => null);
+            if (!file) continue;
+            if (!/\.cue$/i.test(side.name)) await loadSubFile(side.name, file, !subTracks.length).catch(() => undefined);
+            else if (!chapters.length && file.size < 1 << 20)
+              showChapters(cueChaptersFor(decodeCue(new Uint8Array(await file.arrayBuffer())), source.filename ?? "", side.name));
+          }
           if (legacy || !this.wrap || this.opts.embedded) return;
-          let found = await readChapters(srcBlob).catch(() => []);
+          let found = chapters.length ? chapters : await readChapters(srcBlob).catch(() => []);
           if (isAudio) {
             const mb = await import("mediabunny");
             const tags = await new mb.Input({ source: new mb.BlobSource(srcBlob), formats: mb.ALL_FORMATS }).getMetadataTags().catch(() => null);
@@ -1721,10 +1736,7 @@ class MediaPlayer implements MediaPlayerHandle {
             if (!found.length) found = commentChapters(tags?.raw as Record<string, unknown> | undefined);
             if (tags?.lyrics) addLyrics(tags.lyrics, S.lyrics, activeSub < 0);
           }
-          if (!this.wrap) return;
-          chapters = found;
-          drawTicks();
-          rebuildMenu();
+          showChapters(found);
         })().catch(() => undefined);
         if (choice) {
           if (legacy) repaintPicture = () => legacy.controls.repaint();

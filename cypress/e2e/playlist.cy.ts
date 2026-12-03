@@ -155,3 +155,51 @@ describe("one file", () => {
     cy.get(".ot-pl-btn").should("not.exist");
   });
 });
+
+describe("order and place", () => {
+  const titles = () => cy.get(".ot-pl-title").then((t) => [...t].map((e) => e.textContent!.slice(0, 2)).join());
+  beforeEach(() => {
+    cy.visit("/");
+    cy.window().then((w) => w.localStorage.clear());
+    cy.get("#file").selectFile(TONES, { force: true });
+    cy.get("#player audio").should("exist");
+    handle().then((h) => { h.getMediaElement().loop = true; }); // hold still
+    cy.get('.ot-pl-btn[aria-label="Playlist"]').click();
+  });
+
+  it("moves a row with the arrow keys, keeping focus and what plays", () => {
+    cy.get(".ot-pl-grip").first().focus().trigger("keydown", { key: "ArrowDown" });
+    titles().should("equal", "02,01,03");
+    until((h) => expect(h.getIndex()).to.equal(1));
+    cy.focused().should("have.attr", "aria-label").and("contain", "01 Tone");
+  });
+
+  it("moves a row by dragging", () => {
+    cy.get(".ot-pl-item").eq(2).then((last) => {
+      const y = last[0]!.getBoundingClientRect().bottom - 4;
+      const o = { pointerId: 1, force: true, eventConstructor: "PointerEvent" };
+      cy.get(".ot-pl-grip").first().trigger("pointerdown", { ...o, button: 0 });
+      cy.get("body").trigger("pointermove", { ...o, clientY: y }).trigger("pointermove", { ...o, clientY: y }).trigger("pointerup", { ...o, clientY: y });
+    });
+    titles().should("equal", "02,03,01");
+    until((h) => expect(h.getIndex()).to.equal(2));
+  });
+
+  it("starts where the list was left", () => {
+    cy.get(".ot-pl-pick").eq(2).click();
+    until((h) => expect(h.getIndex()).to.equal(2));
+    cy.get("#player audio").should((a) => expect((a[0] as HTMLAudioElement).readyState).to.be.gte(1));
+    cy.visit("/");
+    cy.get("#file").selectFile(TONES, { force: true });
+    until((h) => expect(h.getIndex()).to.equal(2));
+  });
+
+  it("shows the songs of a CUE album", () => {
+    cy.visit("/");
+    cy.get("#file").selectFile(["test-corpus/everyday/song.mp3", { contents: Cypress.Buffer.from('FILE "song.wav" WAVE\nTRACK 01 AUDIO\nTITLE "One"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE "Two"\nINDEX 01 00:10:00\n'), fileName: "disc.cue" }], { force: true });
+    cy.get(".ot-media-tick").should("have.length", 1);
+    cy.get('[aria-label="Chapters"]').click();
+    cy.get(".ot-media-menu:visible button").eq(1).should("contain.text", "Two").click();
+    cy.get("#player audio").should((a) => expect((a[0] as HTMLAudioElement).currentTime).to.be.within(9.9, 12));
+  });
+});

@@ -136,6 +136,15 @@ export class PlayQueue {
     this.pos = this.order.indexOf(this.cur);
   }
 
+  /** Put an entry somewhere else in the list. What plays goes on; a shuffled order is kept. */
+  move(from: number, to: number): void {
+    if (from === to || from < 0 || to < 0 || from >= this.n || to >= this.n) return;
+    const renamed = (i: number): number => (i === from ? to : from < to ? (i > from && i <= to ? i - 1 : i) : i >= to && i < from ? i + 1 : i);
+    this.cur = renamed(this.cur);
+    this.order = this.shuffled ? this.order.map(renamed) : Array.from({ length: this.n }, (_, i) => i);
+    this.pos = this.order.indexOf(this.cur);
+  }
+
   private land(pos: number): number {
     this.pos = pos;
     this.cur = this.order[pos]!;

@@ -168,6 +168,10 @@ multiple share (SEND_MULTIPLE), which adb cannot send; the code is in and compil
 from the plan: the Android pickers describe documents and stage each when it plays, because the
 plugin copies a file out of its provider and a queue must not copy fifty.
 
+Added 2026-12-03: reordering (drag and arrow keys), coming back to the entry a list was left at,
+and CUE sheets (songs of a one-file album as chapters). Decision 3 is superseded: Omnitext now has
+its own foreground service for screen-off music. Still open: subfolders, DVD ISO.
+
 ## Steps
 
 Each step ends green and shippable on its own.

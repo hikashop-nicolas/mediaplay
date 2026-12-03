@@ -41,6 +41,7 @@ export type MediaStrings = {
   skipped: string;
   close: string;
   chooseFolder: string;
+  moveInPlaylist: string;
   loadLyrics: string;
   lyrics: string;
   chapters: string;
@@ -101,6 +102,7 @@ const en: MediaStrings = {
   automatic: "Automatic",
   on: "On",
   off: "Off",
+  moveInPlaylist: "Move (arrow keys, or drag)",
 };
 
 const fr: MediaStrings = {
@@ -149,6 +151,7 @@ const fr: MediaStrings = {
   automatic: "Automatique",
   on: "Activé",
   off: "Désactivé",
+  moveInPlaylist: "Déplacer (flèches, ou glisser)",
 };
 
 const ja: MediaStrings = {
@@ -197,6 +200,7 @@ const ja: MediaStrings = {
   automatic: "自動",
   on: "オン",
   off: "オフ",
+  moveInPlaylist: "移動（矢印キー、またはドラッグ）",
 };
 
 const es: MediaStrings = {
@@ -245,6 +249,7 @@ const es: MediaStrings = {
   automatic: "Automático",
   on: "Activado",
   off: "Desactivado",
+  moveInPlaylist: "Mover (flechas o arrastrar)",
 };
 
 const de: MediaStrings = {
@@ -293,6 +298,7 @@ const de: MediaStrings = {
   automatic: "Automatisch",
   on: "Ein",
   off: "Aus",
+  moveInPlaylist: "Verschieben (Pfeiltasten oder ziehen)",
 };
 
 const pt: MediaStrings = {
@@ -341,6 +347,7 @@ const pt: MediaStrings = {
   automatic: "Automático",
   on: "Ativado",
   off: "Desativado",
+  moveInPlaylist: "Mover (setas ou arrastar)",
 };
 
 const ru: MediaStrings = {
@@ -389,6 +396,7 @@ const ru: MediaStrings = {
   automatic: "Автоматически",
   on: "Вкл.",
   off: "Выкл.",
+  moveInPlaylist: "Переместить (стрелки или перетаскивание)",
 };
 
 const zh: MediaStrings = {
@@ -437,6 +445,7 @@ const zh: MediaStrings = {
   automatic: "自动",
   on: "开",
   off: "关",
+  moveInPlaylist: "移动（方向键或拖动）",
 };
 
 const it: MediaStrings = {
@@ -489,6 +498,7 @@ const it: MediaStrings = {
   automatic: "Automatico",
   on: "Attivo",
   off: "Disattivo",
+  moveInPlaylist: "Sposta (frecce o trascina)",
 };
 
 const pl: MediaStrings = {
@@ -541,6 +551,7 @@ const pl: MediaStrings = {
   automatic: "Automatycznie",
   on: "Wł.",
   off: "Wył.",
+  moveInPlaylist: "Przenieś (strzałki lub przeciąganie)",
 };
 
 const ko: MediaStrings = {
@@ -593,6 +604,7 @@ const ko: MediaStrings = {
   automatic: "자동",
   on: "켜기",
   off: "끄기",
+  moveInPlaylist: "이동(화살표 키 또는 끌기)",
 };
 
 const tr: MediaStrings = {
@@ -645,6 +657,7 @@ const tr: MediaStrings = {
   automatic: "Otomatik",
   on: "Açık",
   off: "Kapalı",
+  moveInPlaylist: "Taşı (ok tuşları veya sürükleme)",
 };
 
 const LOCALES: Record<string, MediaStrings> = { en, fr, ja, es, de, pt, ru, zh, it, pl, ko, tr };
