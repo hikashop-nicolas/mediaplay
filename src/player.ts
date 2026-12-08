@@ -10,6 +10,7 @@ import { chapterAt, commentChapters, readChapters, type Chapter } from "./chapte
 import { Deinterlacer, DeinterlaceChoice, mayBeInterlaced, type DeinterlaceMode } from "./deinterlace";
 import { linesFromVtt, lrcToVtt, lyricAt, parseLrc, type LyricLine } from "./lrc";
 import { fingerprint, placeToKeep, recallFile, rememberFile } from "./resume";
+import { PictureWatch, releaseMedia } from "./lifecycle";
 import { createLegacyMedia, isLegacyBlob, isTransportStream, looksLegacy, type LegacyControls } from "./legacy-media";
 
 // Matroska audio CodecID -> a MIME to probe the browser with. Only the codecs a browser
@@ -465,6 +466,7 @@ class MediaPlayer implements MediaPlayerHandle {
       const m = legacy?.media ?? (document.createElement(isAudio ? "audio" : "video") as HTMLMediaElement);
       this.media = m;
       if (!legacy) m.src = this.url;
+      if (!legacy && !isAudio) this.watchPicture(m as HTMLVideoElement);
       // Embedded hosts (a subtitle editor) keep the native bar unless they ask for ours:
       // they lay out around the player and drive playback themselves.
       const ownBar = !!legacy || (this.opts.controls ?? (this.opts.embedded ? "native" : "own")) === "own";
@@ -603,6 +605,7 @@ class MediaPlayer implements MediaPlayerHandle {
       const remounted = this.remounted; // one change of mind per file
       m.addEventListener("error", () => void onMediaError());
       const onMediaError = async () => {
+        const at = m.currentTime; // a failure mid-film carries on from here once converted
         const isLegacy = await isLegacyBlob(srcBlob).catch(() => false);
         if (this.media !== m) return;
         // The name said one thing and the bytes another: play it as what it is.
@@ -621,6 +624,8 @@ class MediaPlayer implements MediaPlayerHandle {
         tryRemux(srcBlob, isAudio).then(
           (blob) => {
             note.remove();
+            // Torn down or started over meanwhile: this element is released and must stay silent.
+            if (this.media !== m) return;
             if (!blob) return void onMediaError();
             if (this.url) URL.revokeObjectURL(this.url);
             this.url = URL.createObjectURL(blob);
@@ -629,11 +634,15 @@ class MediaPlayer implements MediaPlayerHandle {
               m.addEventListener("loadedmetadata", () => {
                 if (this.media === m && !(m as HTMLVideoElement).videoWidth) m.dispatchEvent(new Event("error"));
               }, { once: true });
+            if (at > 0)
+              m.addEventListener("loadedmetadata", () => {
+                if (this.media === m) m.currentTime = at;
+              }, { once: true });
             m.src = this.url; // a second error on the remuxed source falls through to fail()
           },
           () => {
             note.remove();
-            void onMediaError();
+            if (this.media === m) void onMediaError();
           },
         );
       };
@@ -1010,8 +1019,10 @@ class MediaPlayer implements MediaPlayerHandle {
             thumbsAsked = true;
             void import("./thumbs").then(async ({ createThumbnailer }) => {
               if (!this.wrap || !srcBlob) return;
-              thumbs = await createThumbnailer(srcBlob);
-              this.teardown.push(() => thumbs?.destroy());
+              const made = await createThumbnailer(srcBlob);
+              if (this.media !== m) return made?.destroy(); // torn down while it opened
+              thumbs = made;
+              this.teardown.push(() => made?.destroy());
               void paint();
             });
           }
@@ -1546,7 +1557,7 @@ class MediaPlayer implements MediaPlayerHandle {
           wrap.appendChild(note);
           const blob = await remuxWithAudioTrack(srcBlob, audioTracks[i]!.number);
           note.remove();
-          if (!blob || !this.wrap) return;
+          if (!blob || this.media !== m) return;
           const pos = m.currentTime;
           const wasPaused = m.paused;
           const rate = m.playbackRate;
@@ -2144,7 +2155,7 @@ class MediaPlayer implements MediaPlayerHandle {
       const { playSyncedAudio } = await import("./synced-audio");
       if (!this.srcBlob) return;
       const handle = await playSyncedAudio(video, this.srcBlob, audioIndex, base, direct);
-      if (!this.wrap) {
+      if (this.media !== video) {
         if (handle && handle !== "undecodable") handle.destroy();
         return;
       }
@@ -2154,8 +2165,20 @@ class MediaPlayer implements MediaPlayerHandle {
       } else showToast(this.S.mediaAudioUnsupported);
     } catch (e) {
       console.warn("[mediaplay:audio] decode path failed:", e);
-      if (this.wrap) showToast(this.S.mediaAudioUnsupported);
+      if (this.media === video) showToast(this.S.mediaAudioUnsupported);
     }
+  }
+
+  /** Restart the video decoder when the picture stops while the clock (and the sound) runs on. */
+  private watchPicture(v: HTMLVideoElement): void {
+    const watch = new PictureWatch(v);
+    for (const ev of ["seeked", "emptied", "loadstart"]) v.addEventListener(ev, () => watch.reset());
+    const timer = window.setInterval(() => {
+      if (this.media !== v || !watch.check(performance.now(), document.visibilityState === "visible")) return;
+      console.warn("[mediaplay] the picture stopped at", v.currentTime.toFixed(2), "s; restarting the video decoder");
+      v.currentTime = v.currentTime; // a seek in place flushes and restarts the decoder
+    }, 1000);
+    this.teardown.push(() => window.clearInterval(timer));
   }
 
   /** Read the whole file into a TRANSIENT buffer (not cached), for the paths that still need
@@ -2237,6 +2260,8 @@ importScripts(${JSON.stringify(worker)});`;
   destroy(): void {
     this.keepPlace?.();
     this.keepPlace = null;
+    // Stopped here, not when the page gets round to it: a stale callback must find nothing to play.
+    if (this.media && !this.legacy) releaseMedia(this.media);
     this.decodedAudio?.destroy();
     this.decodedAudio = null;
     this.refreshControls = null;

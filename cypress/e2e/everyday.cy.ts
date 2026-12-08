@@ -135,4 +135,21 @@ describe("everyday playback", () => {
     cy.wait(800);
     off("Automatic").then((clean) => off("Off").then((raw) => { cy.log(`${raw} -> ${clean}`); expect(raw).to.be.greaterThan(5000); expect(clean).to.be.lessThan(raw / 20); }));
   });
+
+  it("stops and lets go of a file that is closed", () => {
+    open("clip.mp4");
+    ready("video").then((e) => {
+      const old = e[0]!;
+      open("song.mp3");
+      ready("audio");
+      cy.wrap(null).should(() => {
+        expect(old.paused).to.equal(true);
+        expect(old.getAttribute("src")).to.equal(null);
+        expect(old.readyState).to.equal(0);
+      });
+      // Whatever still holds it (a late conversion, a track switch) has nothing left to play.
+      cy.then(() => void old.play().catch(() => undefined));
+      cy.wait(800).then(() => expect(old.currentTime).to.equal(0));
+    });
+  });
 });

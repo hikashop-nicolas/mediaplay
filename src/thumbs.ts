@@ -20,10 +20,14 @@ export interface Thumbnailer {
 export async function createThumbnailer(blob: Blob): Promise<Thumbnailer | null> {
   const mb = await import("mediabunny");
   let sink: InstanceType<typeof mb.CanvasSink>;
+  let input: InstanceType<typeof mb.Input>;
   try {
-    const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
+    input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
-    if (!track || !(await track.canDecode())) return null;
+    if (!track || !(await track.canDecode())) {
+      input.dispose();
+      return null;
+    }
     sink = new mb.CanvasSink(track, { width: WIDTH, fit: "contain" });
   } catch {
     return null;
@@ -59,6 +63,7 @@ export async function createThumbnailer(blob: Blob): Promise<Thumbnailer | null>
     destroy() {
       dead = true;
       cache.clear();
+      input.dispose();
     },
   };
 }
