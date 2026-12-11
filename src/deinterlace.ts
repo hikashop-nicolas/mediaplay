@@ -172,15 +172,20 @@ export class Deinterlacer {
 
 export type DeinterlaceMode = "auto" | "on" | "off";
 const MODE_KEY = "mediaplay.deinterlace";
+/** Time between looks: short at first, longer after each clean one, so a progressive film stops paying for them. */
+const FIRST_GAP = 500;
+const MAX_GAP = 30_000;
 
 /** Which way a picture goes, for one file: looks for combs until it is sure, when left to itself. */
 export class DeinterlaceChoice {
   mode: DeinterlaceMode = "auto";
-  private detector: CombDetector | null = null;
+  private detector: Pick<CombDetector, "combed"> | null = null;
   private hits = 0;
   private lastLook = -Infinity;
+  private gap = FIRST_GAP;
 
-  constructor() {
+  /** `makeDetector` makes the comb finder; tests pass their own. */
+  constructor(private readonly makeDetector: () => Pick<CombDetector, "combed"> = () => new CombDetector()) {
     try {
       const saved = localStorage.getItem(MODE_KEY);
       if (saved === "on" || saved === "off") this.mode = saved;
@@ -198,18 +203,26 @@ export class DeinterlaceChoice {
     }
   }
 
-  /** Should this picture be deinterlaced? Costs a look at most twice a second, until two looks agree. */
+  /**
+   * Should this picture be deinterlaced? Each look reads a picture back, which can stall hardware
+   * decoding, so looks thin out while the picture stays clean; a still interlaced opening shows no
+   * combs, so they never stop. Two combed looks settle it.
+   */
   wanted(source: CanvasImageSource, width: number, height: number, now: number): boolean {
     if (this.mode !== "auto") return this.mode === "on";
     if (this.hits >= 2) return true;
-    if (!mayBeInterlaced(height) || now - this.lastLook < 500) return false;
+    if (!mayBeInterlaced(height) || now - this.lastLook < this.gap) return false;
     this.lastLook = now;
-    this.detector ??= new CombDetector();
+    this.detector ??= this.makeDetector();
+    let combed = false;
     try {
-      if (this.detector.combed(source, width, height)) this.hits++;
+      combed = this.detector.combed(source, width, height);
     } catch {
       /* a picture that cannot be read back */
     }
+    if (combed) this.hits++;
+    // a combed look is checked again soon; a clean one waits longer next time
+    this.gap = combed ? FIRST_GAP : Math.min(MAX_GAP, this.gap * 1.5);
     return this.hits >= 2;
   }
 }
