@@ -2,6 +2,20 @@
 // on its own. Detects the locale from the browser preferred-languages list (base
 // language, first match), English fallback. Adding a language = add a dict to LOCALES;
 // hosts may force one via setLocale() or override individual strings per-player.
+import nl from "./locales/nl";
+import sv from "./locales/sv";
+import nb from "./locales/nb";
+import da from "./locales/da";
+import uk from "./locales/uk";
+import cs from "./locales/cs";
+import sk from "./locales/sk";
+import bg from "./locales/bg";
+import sr from "./locales/sr";
+import hr from "./locales/hr";
+import he from "./locales/he";
+import ar from "./locales/ar";
+import fa from "./locales/fa";
+import zhTW from "./locales/zh-TW";
 
 export type MediaStrings = {
   mediaKeys: string;
@@ -660,7 +674,7 @@ const tr: MediaStrings = {
   moveInPlaylist: "Taşı (ok tuşları veya sürükleme)",
 };
 
-const LOCALES: Record<string, MediaStrings> = { en, fr, ja, es, de, pt, ru, zh, it, pl, ko, tr };
+const LOCALES: Record<string, MediaStrings> = { en, fr, ja, es, de, pt, ru, zh, it, pl, ko, tr, nl, sv, nb, da, uk, cs, sk, bg, sr, hr, he, ar, fa, "zh-TW": zhTW };
 
 let active: MediaStrings = en;
 
@@ -668,7 +682,7 @@ let active: MediaStrings = en;
 function detect(): MediaStrings {
   const prefs = (typeof navigator !== "undefined" && navigator.languages) || ["en"];
   for (const tag of prefs) {
-    const base = tag.toLowerCase().split("-")[0]!;
+    const base = localeOf(tag);
     if (LOCALES[base]) return LOCALES[base]!;
   }
   return en;
@@ -677,7 +691,7 @@ active = detect();
 
 /** Force a locale by code (e.g. "fr"); unknown codes fall back to English. */
 export function setLocale(code: string): void {
-  active = LOCALES[code.toLowerCase().split("-")[0]!] ?? en;
+  active = LOCALES[localeOf(code)] ?? en;
 }
 
 /**
@@ -687,4 +701,13 @@ export function setLocale(code: string): void {
  */
 export function strings(override?: Partial<MediaStrings>): MediaStrings {
   return override ? { ...active, ...override } : active;
+}
+
+/** Dictionary code for a language tag: zh-TW/HK/MO/Hant is Traditional Chinese, no/nn Bokmål, iw Hebrew. */
+function localeOf(tag: string): string {
+  const parts = tag.toLowerCase().split("-");
+  const base = parts[0]!;
+  if (base === "zh" && parts.some((p) => p === "tw" || p === "hk" || p === "mo" || p === "hant")) return "zh-TW";
+  if (base === "no" || base === "nn") return "nb";
+  return base === "iw" ? "he" : base;
 }
